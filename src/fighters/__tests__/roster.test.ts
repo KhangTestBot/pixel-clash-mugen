@@ -9,6 +9,8 @@ import {
   saveState,
   stepMatch,
 } from "@/engine";
+import { STAGE_LIST, STAGE_REGISTRY } from "@/stages/stages";
+import { ARCADE_LADDER } from "@/ui/GameRoot";
 import { FIGHTER_LIST, FIGHTER_REGISTRY } from "../registry";
 import {
   ALL_POSE_KEYS,
@@ -17,11 +19,23 @@ import {
   resolvePaletteForForm,
 } from "../spriteCompiler";
 
-describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrity", () => {
-  it("validates all 6 fighters (including Goku & Naruto) have 6 palettes, valid commandOrder, and sound frame data", () => {
-    expect(FIGHTER_LIST).toHaveLength(6);
-    expect(FIGHTER_REGISTRY.goku).toBeDefined();
-    expect(FIGHTER_REGISTRY.naruto).toBeDefined();
+describe("10-Fighter Anime Roster, Transformations, Final Valley, 6-Stage Ladder & MUGEN Schema", () => {
+  it("validates all 10 fighters have 6 palettes, valid commandOrder, and sound frame data", () => {
+    expect(FIGHTER_LIST).toHaveLength(10);
+    for (const id of [
+      "goku",
+      "naruto",
+      "luffy",
+      "ichigo",
+      "sasuke",
+      "gojo",
+      "kairo",
+      "renji",
+      "akira",
+      "yuki",
+    ]) {
+      expect(FIGHTER_REGISTRY[id]).toBeDefined();
+    }
 
     for (const def of FIGHTER_LIST) {
       expect(def.palettes).toHaveLength(6);
@@ -51,6 +65,19 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
     }
   });
 
+  it("includes Final Valley stage and a valid 6-stage Anime Arcade Ladder", () => {
+    expect(STAGE_LIST).toHaveLength(4);
+    expect(STAGE_REGISTRY.final_valley).toBeDefined();
+    expect(STAGE_REGISTRY.final_valley.name).toBe("FINAL VALLEY");
+
+    expect(ARCADE_LADDER).toHaveLength(6);
+    expect(ARCADE_LADDER.some((r) => r.stageId === "final_valley")).toBe(true);
+    for (const rung of ARCADE_LADDER) {
+      expect(FIGHTER_REGISTRY[rung.opponentId]).toBeDefined();
+      expect(STAGE_REGISTRY[rung.stageId]).toBeDefined();
+    }
+  });
+
   it("compiles all 33 pixel poses across Base, Form 1, and Form 2 with distinct silhouettes & palettes", () => {
     for (const def of FIGHTER_LIST) {
       for (const pose of ALL_POSE_KEYS) {
@@ -65,33 +92,25 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
         expect(outlineCount).toBeGreaterThan(35);
       }
 
-      // Verify Goku Base -> SSJ -> MUI and Naruto Base -> Sage -> Kurama produce distinct pixel sprites!
-      if (def.forms && def.forms.length === 3) {
-        const g0 = compileFighterPoseGrid(def.id, "idle_0", 0);
-        const g1 = compileFighterPoseGrid(def.id, "idle_0", 1);
-        const g2 = compileFighterPoseGrid(def.id, "idle_0", 2);
-
-        const b0 = g0.toRgbaBytes(
-          buildIndexedColorTable(resolvePaletteForForm(def.palettes[0], def, 0)),
-          false,
-        );
-        const b1 = g1.toRgbaBytes(
-          buildIndexedColorTable(resolvePaletteForForm(def.palettes[0], def, 1)),
-          false,
-        );
-        const b2 = g2.toRgbaBytes(
-          buildIndexedColorTable(resolvePaletteForForm(def.palettes[0], def, 2)),
-          false,
-        );
-
-        let diff01 = 0;
-        let diff12 = 0;
-        for (let i = 0; i < b0.length; i++) {
-          if (b0[i] !== b1[i]) diff01++;
-          if (b1[i] !== b2[i]) diff12++;
+      // Verify all transforming anime fighters (2-form Gojo & 3-form Goku/Naruto/Luffy/Ichigo/Sasuke) produce distinct sprites!
+      if (def.forms && def.forms.length >= 2) {
+        for (let f = 0; f < def.forms.length - 1; f++) {
+          const gA = compileFighterPoseGrid(def.id, "idle_0", f);
+          const gB = compileFighterPoseGrid(def.id, "idle_0", f + 1);
+          const bA = gA.toRgbaBytes(
+            buildIndexedColorTable(resolvePaletteForForm(def.palettes[0], def, f)),
+            false,
+          );
+          const bB = gB.toRgbaBytes(
+            buildIndexedColorTable(resolvePaletteForForm(def.palettes[0], def, f + 1)),
+            false,
+          );
+          let diff = 0;
+          for (let i = 0; i < bA.length; i++) {
+            if (bA[i] !== bB[i]) diff++;
+          }
+          expect(diff).toBeGreaterThan(80);
         }
-        expect(diff01).toBeGreaterThan(80);
-        expect(diff12).toBeGreaterThan(80);
       }
     }
   });
@@ -107,36 +126,27 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
 
     expect(goku.formIndex).toBe(0);
 
-    // 1. Give 1 Bar (1000 meter) -> Down + S transforms Goku into Super Saiyan (formIndex = 1)!
     goku.meter = 1000;
     stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
     expect(goku.formIndex).toBe(1);
     expect(match.superFlashTitle).toBe("SUPER SAIYAN AWAKENING!");
 
-    // Wait out super flash + recovery
-    for (let i = 0; i < 65; i++) {
-      stepMatch(match, 0, 0, FIGHTER_REGISTRY);
-    }
+    for (let i = 0; i < 65; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
     expect(goku.status).toBe("idle");
 
-    // 2. Give 2 Bars (2000 meter) -> Down + S transforms SSJ Goku into Mastered Ultra Instinct (formIndex = 2)!
     goku.meter = 2000;
     stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
     expect(goku.formIndex).toBe(2);
     expect(match.superFlashTitle).toBe("MASTERED ULTRA INSTINCT!");
 
-    for (let i = 0; i < 75; i++) {
-      stepMatch(match, 0, 0, FIGHTER_REGISTRY);
-    }
+    for (let i = 0; i < 75; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
 
-    // 3. In MUI (formIndex = 2), Down + S activates Autonomous UI Dodge Counter (0 meter) and counters Naruto's strike!
     goku.x = fp(-20);
     naruto.x = fp(20);
     const narutoHpBefore = naruto.hp;
 
     stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
     for (let i = 0; i < 3; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
-    // Naruto attacks into Goku's UI reflex window!
     stepMatch(match, 0, INPUT_BITS.M, FIGHTER_REGISTRY);
     for (let i = 0; i < 20; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
 
@@ -152,18 +162,15 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
     const naruto = match.fighters[0];
     const goku = match.fighters[1];
 
-    // 1. Spawn Shadow Clone Jutsu (Back + S = LEFT + S for P1)
     naruto.x = fp(-90);
     goku.x = fp(20);
     stepMatch(match, INPUT_BITS.LEFT | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
     for (let i = 0; i < 12; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
     expect(match.projectiles.some((p) => p.visualId === "naruto_clone")).toBe(true);
 
-    // Let clone strike Goku
     for (let i = 0; i < 30; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
     expect(goku.hp).toBeLessThan(goku.maxHp);
 
-    // 2. Awaken Toad Sage Mode (1 Bar) -> Six Paths Kurama Mode (2 Bars)
     naruto.meter = 1000;
     stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
     expect(naruto.formIndex).toBe(1);
@@ -175,7 +182,6 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
     expect(match.superFlashTitle).toBe("SIX PATHS KURAMA MODE!");
     for (let i = 0; i < 75; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
 
-    // 3. Throw 3-Hit Wind Style: Rasenshuriken (Neutral + S)
     goku.status = "idle";
     goku.comboCounter = 0;
     naruto.x = fp(-60);
@@ -185,14 +191,113 @@ describe("Anime Roster, Goku & Naruto Transformations, and MUGEN Schema Integrit
     expect(goku.comboCounter).toBeGreaterThanOrEqual(3);
   });
 
-  it("maintains 100% Rollback parity in Goku vs Naruto matches including mid-fight transformations", () => {
+  it("executes Luffy Gear 4 -> Gear 5 + Jet Pistol, and Ichigo Bankai -> Hollow + Getsuga & Cero", () => {
+    const match = createMatchState(FIGHTER_REGISTRY, {
+      p1FighterId: "luffy",
+      p2FighterId: "ichigo",
+      stageId: "final_valley",
+      skipIntro: true,
+    });
+    const luffy = match.fighters[0];
+    const ichigo = match.fighters[1];
+
+    // Luffy Jet Pistol spawns stretched rubber fist projectile
+    stepMatch(match, INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    for (let i = 0; i < 12; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+    expect(match.projectiles.some((p) => p.visualId === "gomu_fist")).toBe(true);
+    for (let i = 0; i < 30; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    // Luffy Gear 4 (1 bar) -> Gear 5 (2 bars)
+    luffy.meter = 1000;
+    stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    expect(luffy.formIndex).toBe(1);
+    expect(match.superFlashTitle).toBe("GEAR 4: BOUNCEMAN!");
+    for (let i = 0; i < 65; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    luffy.meter = 2000;
+    stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    expect(luffy.formIndex).toBe(2);
+    expect(match.superFlashTitle).toBe("GEAR 5: SUN GOD NIKA!");
+    for (let i = 0; i < 75; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    // Ichigo Bankai (1 bar) -> Hollow (2 bars) -> Gran Rey Cero (0.5 bar)
+    ichigo.meter = 1000;
+    stepMatch(match, 0, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, FIGHTER_REGISTRY);
+    expect(ichigo.formIndex).toBe(1);
+    expect(match.superFlashTitle).toBe("BANKAI: TENSA ZANGETSU!");
+    for (let i = 0; i < 65; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    ichigo.meter = 2000;
+    stepMatch(match, 0, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, FIGHTER_REGISTRY);
+    expect(ichigo.formIndex).toBe(2);
+    expect(match.superFlashTitle).toBe("VASTO LORDE HOLLOW!");
+    for (let i = 0; i < 75; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    ichigo.meter = 1000;
+    stepMatch(match, 0, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, FIGHTER_REGISTRY);
+    for (let i = 0; i < 10; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+    expect(match.projectiles.some((p) => p.visualId === "hollow_cero")).toBe(true);
+  });
+
+  it("executes Sasuke Mangekyo -> Rinnegan + Susanoo Arrow, and Gojo Six Eyes + Infinity Counter", () => {
+    const match = createMatchState(FIGHTER_REGISTRY, {
+      p1FighterId: "sasuke",
+      p2FighterId: "gojo",
+      stageId: "final_valley",
+      skipIntro: true,
+    });
+    const sasuke = match.fighters[0];
+    const gojo = match.fighters[1];
+
+    // Sasuke Mangekyo -> Rinnegan
+    sasuke.meter = 1000;
+    stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    expect(sasuke.formIndex).toBe(1);
+    expect(match.superFlashTitle).toBe("MANGEKYO SHARINGAN!");
+    for (let i = 0; i < 65; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    sasuke.meter = 2000;
+    stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    expect(sasuke.formIndex).toBe(2);
+    expect(match.superFlashTitle).toBe("RINNEGAN AWAKENING!");
+    for (let i = 0; i < 75; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    // Rinnegan Susanoo Arrow
+    sasuke.meter = 1000;
+    stepMatch(match, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, 0, FIGHTER_REGISTRY);
+    for (let i = 0; i < 10; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+    expect(match.projectiles.some((p) => p.visualId === "susanoo_arrow")).toBe(true);
+    for (let i = 0; i < 95; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    // Gojo Six Eyes Unsealed (1 Bar)
+    gojo.meter = 1000;
+    stepMatch(match, 0, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, FIGHTER_REGISTRY);
+    expect(gojo.formIndex).toBe(1);
+    expect(match.superFlashTitle).toBe("SIX EYES: LIMITLESS UNSEALED!");
+    for (let i = 0; i < 70; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    // Gojo Infinity Barrier Counter in Six Eyes form counters Sasuke's melee strike!
+    sasuke.status = "idle";
+    sasuke.x = fp(-20);
+    gojo.x = fp(20);
+    const sasukeHpBefore = sasuke.hp;
+
+    stepMatch(match, 0, INPUT_BITS.DOWN | INPUT_BITS.S | INPUT_BITS.SIMPLE_MODE, FIGHTER_REGISTRY);
+    for (let i = 0; i < 3; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+    stepMatch(match, INPUT_BITS.M, 0, FIGHTER_REGISTRY);
+    for (let i = 0; i < 20; i++) stepMatch(match, 0, 0, FIGHTER_REGISTRY);
+
+    expect(sasuke.hp).toBeLessThan(sasukeHpBefore);
+  });
+
+  it("maintains 100% Rollback parity in new anime matchups (Luffy vs Gojo) with mid-fight transformations", () => {
     const initial = createMatchState(FIGHTER_REGISTRY, {
-      p1FighterId: "goku",
-      p2FighterId: "naruto",
+      p1FighterId: "luffy",
+      p2FighterId: "gojo",
+      stageId: "final_valley",
       seed: 0x7777dbfb,
       skipIntro: true,
     });
-    // Start both with 3000 meter so chaotic inputs trigger SSJ/MUI & Sage/Kurama transformations!
     initial.fighters[0].meter = 3000;
     initial.fighters[1].meter = 3000;
 

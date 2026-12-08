@@ -156,4 +156,51 @@ describe("Phase 5 — End-to-End Route Handlers, SSE Stream & PWA Manifest", () 
 
     abortCtrl.abort();
   });
+
+  it("serves Live Rooms Browser (?list=1) and Tier-3 HTTP Polling events (?roomCode=...&afterSeq=...)", async () => {
+    const pubCreate = await postRoom(
+      new Request("http://localhost:3000/api/room", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          op: "create",
+          clientId: "p1_host",
+          displayName: "GOKU_HOST",
+          platform: "PC",
+          isPublic: true,
+        }),
+      }),
+    );
+    const { room } = (await pubCreate.json()) as { room: RoomState };
+
+    const listRes = await getRoom(new Request("http://localhost:3000/api/room?list=1"));
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as { rooms: Array<{ roomCode: string }> };
+    expect(listData.rooms.some((r) => r.roomCode === room.roomCode)).toBe(true);
+
+    // P2 sends peer_ready -> P1 polls via Tier-3 HTTP Polling and receives it!
+    await postRoom(
+      new Request("http://localhost:3000/api/room", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          op: "action",
+          roomCode: room.roomCode,
+          clientId: "p2_guest",
+          action: { type: "peer_ready", targetId: "p1_host", seed: 777 },
+        }),
+      }),
+    );
+
+    const pollRes = await getRoom(
+      new Request(
+        `http://localhost:3000/api/room?roomCode=${room.roomCode}&clientId=p1_host&afterSeq=0`,
+      ),
+    );
+    expect(pollRes.status).toBe(200);
+    const pollData = (await pollRes.json()) as { room: RoomState; events: RoomEnvelope[] };
+    expect(
+      pollData.events.some((e) => e.payload.type === "peer_ready" && e.payload.seed === 777),
+    ).toBe(true);
+  });
 });

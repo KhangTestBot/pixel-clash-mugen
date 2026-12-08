@@ -29,17 +29,20 @@ import {
   type ParticipantRole,
   type PlatformBadge,
   type RoomEnvelope,
+  type RoomListingItem,
   type RoomState,
 } from "@/netcode/protocol";
 import {
   DEFAULT_NET_SIM,
   RollbackSession,
+  type BufferedSignalingItem,
   type NetcodeTelemetry,
   type NetworkSimConfig,
 } from "@/netcode/rollbackSession";
 import { RoomSignalingClient, type SignalingTransportKind } from "@/netcode/signalingClient";
 import { AfterimageTracker, renderBattleScene } from "@/renderer/battleRenderer";
 import { STAGE_LIST, STAGE_REGISTRY } from "@/stages/stages";
+import { CommandListModal } from "./CommandListModal";
 import { TouchArcadePad } from "./TouchArcadePad";
 
 interface OnlineCrossplayScreenProps {
@@ -69,6 +72,19 @@ function detectLocalPlatform(): PlatformBadge {
   return "PC";
 }
 
+function formatSignalBadge(kind: SignalingTransportKind): string {
+  switch (kind) {
+    case "websocket":
+      return "WS";
+    case "sse":
+      return "SSE";
+    case "polling":
+      return "HTTP POLL";
+    default:
+      return "SYNC";
+  }
+}
+
 export function OnlineCrossplayScreen({
   initialRoomCode = "",
   settings,
@@ -81,17 +97,26 @@ export function OnlineCrossplayScreen({
   const [busyMessage, setBusyMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [shareFeedback, setShareFeedback] = useState("");
+  const [stagingNotice, setStagingNotice] = useState("");
+
+  // Live Rooms Browser state
+  const [openRooms, setOpenRooms] = useState<RoomListingItem[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
 
   const [room, setRoom] = useState<RoomState | null>(null);
   const [myRole, setMyRole] = useState<ParticipantRole>("p1");
   const [signalKind, setSignalKind] = useState<SignalingTransportKind>("connecting");
   const [inputDelay, setInputDelay] = useState<number>(2);
+  const [commandListOpen, setCommandListOpen] = useState(false);
 
   // Active Match & Network Simulator states
   const [netSimOpen, setNetSimOpen] = useState(false);
   const [netSim, setNetSim] = useState<NetworkSimConfig>({ ...DEFAULT_NET_SIM });
   const [hudEditMode, setHudEditMode] = useState(false);
   const [peerAwayBanner, setPeerAwayBanner] = useState(false);
+  const [peerDisconnectReason, setPeerDisconnectReason] = useState<
+    "none" | "peer_left" | "timeout"
+  >("none");
   const [matchResult, setMatchResult] = useState<"none" | "p1" | "p2" | "draw">("none");
   const [savedOnlineReplay, setSavedOnlineReplay] = useState<MatchReplayData | null>(null);
   const [telemetry, setTelemetry] = useState<NetcodeTelemetry>({
@@ -100,9 +125,12 @@ export function OnlineCrossplayScreen({
     totalRollbacks: 0,
     inputDelay: 2,
     transport: "CONNECTING",
+    relayHz: 20,
     remotePlatform: "PC",
     frameAdvantage: 0,
     stallingForPeer: false,
+    peerHealth: "connected",
+    silentMs: 0,
     desync: null,
   });
 
@@ -112,6 +140,8 @@ export function OnlineCrossplayScreen({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const signalingRef = useRef<RoomSignalingClient | null>(null);
   const sessionRef = useRef<RollbackSession | null>(null);
+  // Anti-drop pre-session buffer for WebRTC SDP, ICE, peer_ready & early Relay packets
+  const earlySignalsRef = useRef<BufferedSignalingItem[]>([]);
   const spectatorStateRef = useRef<MatchState | null>(null);
   const spectatorQueueRef = useRef<Array<{ frame: number; p1: number; p2: number }>>([]);
   const recorderRef = useRef(new ReplayRecorder());
@@ -119,6 +149,51 @@ export function OnlineCrossplayScreen({
   const keysHeldRef = useRef<Set<string>>(new Set());
   const touchMaskRef = useRef<number>(0);
   const activeMatchSeedRef = useRef<number>(0);
+  const wasFightingRef = useRef<boolean>(false);
+
+  const fetchOpenRooms = useCallback(async (showSpinner: boolean = true) => {
+    if (showSpinner) setLoadingRooms(true);
+    try {
+      const res = await fetch("/api/room?list=1", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { rooms?: RoomListingItem[] };
+        if (Array.isArray(data.rooms)) {
+          setOpenRooms(data.rooms);
+        }
+      }
+    } catch {
+      // Ignore transient lobby refresh error
+    } finally {
+      if (showSpinner) setLoadingRooms(false);
+    }
+  }, []);
+
+  // Poll Live Rooms Browser every 4s while on the Entry Lobby
+  useEffect(() => {
+    if (room) return;
+    let cancelled = false;
+    const pollOnce = async () => {
+      try {
+        const res = await fetch("/api/room?list=1", { cache: "no-store" });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { rooms?: RoomListingItem[] };
+          if (Array.isArray(data.rooms)) {
+            setOpenRooms(data.rooms);
+          }
+        }
+      } catch {
+        // Ignore transient lobby refresh error
+      }
+    };
+    void pollOnce();
+    const timer = setInterval(() => {
+      void pollOnce();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [room]);
 
   // Sync live NetSim config into active RollbackSession
   useEffect(() => {
@@ -126,6 +201,11 @@ export function OnlineCrossplayScreen({
       sessionRef.current.netSim = { ...netSim };
     }
   }, [netSim]);
+
+  // Switch Tier-3 HTTP polling speed between fast combat (110ms) and staging (420ms)
+  useEffect(() => {
+    signalingRef.current?.setFastMode(room?.status === "fighting");
+  }, [room?.status]);
 
   const disconnectRoom = useCallback(() => {
     if (signalingRef.current) {
@@ -137,11 +217,15 @@ export function OnlineCrossplayScreen({
       sessionRef.current.dispose();
       sessionRef.current = null;
     }
+    earlySignalsRef.current = [];
     spectatorStateRef.current = null;
     activeMatchSeedRef.current = 0;
+    wasFightingRef.current = false;
     setRoom(null);
     setMatchResult("none");
     setPeerAwayBanner(false);
+    setPeerDisconnectReason("none");
+    setStagingNotice("");
   }, []);
 
   useEffect(() => {
@@ -150,16 +234,41 @@ export function OnlineCrossplayScreen({
     };
   }, [disconnectRoom]);
 
-  // Connect Signaling stream whenever we join a roomCode
+  // Notify room immediately when user closes/refreshes browser tab
+  useEffect(() => {
+    if (!room) return;
+    const onPageHide = () => {
+      signalingRef.current?.sendLeaveBeacon();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+    };
+  }, [room]);
+
+  // Connect 3-tier Signaling stream whenever we join a roomCode
   const attachSignaling = useCallback(
     (joinedRoom: RoomState, role: ParticipantRole) => {
       if (signalingRef.current) {
         signalingRef.current.dispose();
       }
+      earlySignalsRef.current = [];
       setRoom(joinedRoom);
       setMyRole(role);
       setErrorMessage("");
       setBusyMessage("");
+      setStagingNotice("");
+      setPeerDisconnectReason("none");
+
+      const queueOrIngest = (item: BufferedSignalingItem) => {
+        if (sessionRef.current) {
+          sessionRef.current.ingestSignal(item);
+        } else if (earlySignalsRef.current.length < 64) {
+          earlySignalsRef.current.push(item);
+        }
+      };
 
       const client = new RoomSignalingClient(joinedRoom.roomCode, clientId, {
         onTransportChange: (kind) => setSignalKind(kind),
@@ -169,12 +278,27 @@ export function OnlineCrossplayScreen({
             setRoom(p.room);
             const me = p.room.participants.find((part) => part.clientId === clientId);
             if (me) setMyRole(me.role);
+            if (wasFightingRef.current && p.room.status === "staging") {
+              const hasBoth =
+                p.room.participants.some((part) => part.role === "p1") &&
+                p.room.participants.some((part) => part.role === "p2");
+              if (!hasBoth) {
+                setStagingNotice("OPPONENT DISCONNECTED — RETURNED TO ROOM LOBBY.");
+              }
+            }
           } else if (p.type === "webrtc_sdp") {
-            void sessionRef.current?.handleRemoteSdp(p.sdpType, p.sdp, env.senderId);
+            queueOrIngest({
+              type: "webrtc_sdp",
+              sdpType: p.sdpType,
+              sdp: p.sdp,
+              senderId: env.senderId,
+            });
           } else if (p.type === "webrtc_ice") {
-            void sessionRef.current?.handleRemoteIce(p.candidate);
+            queueOrIngest({ type: "webrtc_ice", candidate: p.candidate });
+          } else if (p.type === "peer_ready") {
+            queueOrIngest({ type: "peer_ready", seed: p.seed, senderId: env.senderId });
           } else if (p.type === "relay_packet") {
-            sessionRef.current?.handleRelayPacketBase64(p.b64);
+            queueOrIngest({ type: "relay_packet", b64: p.b64 });
           } else if (p.type === "spectator_frame") {
             spectatorQueueRef.current.push({
               frame: p.frame,
@@ -184,6 +308,11 @@ export function OnlineCrossplayScreen({
           } else if (p.type === "match_control") {
             if (p.action === "presence_away") setPeerAwayBanner(true);
             else if (p.action === "presence_back") setPeerAwayBanner(false);
+            else if (p.action === "peer_disconnected") {
+              setPeerDisconnectReason("peer_left");
+              setStagingNotice("OPPONENT LEFT THE MATCH — RETURNED TO ROOM LOBBY.");
+              sessionRef.current?.markPeerDisconnected();
+            }
           }
         },
       });
@@ -254,6 +383,7 @@ export function OnlineCrossplayScreen({
   // Start / Restart `RollbackSession` whenever `room.status === "fighting"` with a new `room.seed`!
   useEffect(() => {
     if (!room || room.status !== "fighting") {
+      wasFightingRef.current = false;
       if (sessionRef.current) {
         sessionRef.current.dispose();
         sessionRef.current = null;
@@ -263,6 +393,7 @@ export function OnlineCrossplayScreen({
       return;
     }
 
+    wasFightingRef.current = true;
     if (activeMatchSeedRef.current === room.seed) return;
     activeMatchSeedRef.current = room.seed;
 
@@ -271,8 +402,8 @@ export function OnlineCrossplayScreen({
     if (!p1 || !p2) return;
 
     const initial = createMatchState(FIGHTER_REGISTRY, {
-      p1FighterId: FIGHTER_REGISTRY[p1.fighterId] ? p1.fighterId : "kairo",
-      p2FighterId: FIGHTER_REGISTRY[p2.fighterId] ? p2.fighterId : "akira",
+      p1FighterId: FIGHTER_REGISTRY[p1.fighterId] ? p1.fighterId : "goku",
+      p2FighterId: FIGHTER_REGISTRY[p2.fighterId] ? p2.fighterId : "naruto",
       p1Palette: p1.paletteIndex,
       p2Palette: p2.paletteIndex,
       stageId: room.stageId,
@@ -286,6 +417,8 @@ export function OnlineCrossplayScreen({
     arcadeAudio.resetHistory();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMatchResult("none");
+    setPeerDisconnectReason("none");
+    setStagingNotice("");
     setSavedOnlineReplay(null);
 
     const st = STAGE_REGISTRY[room.stageId] ?? STAGE_LIST[0];
@@ -309,11 +442,23 @@ export function OnlineCrossplayScreen({
       registry: FIGHTER_REGISTRY,
       inputDelayFrames: inputDelay,
       sendSignal: (action) => signalingRef.current?.send(action),
+      getSignalingTransport: () => signalingRef.current?.getTransport() ?? "polling",
+      onPeerDisconnect: (reason) => {
+        setPeerDisconnectReason(reason);
+      },
       enableSpectatorBroadcast: hasSpectators,
     });
     session.netSim = { ...netSim };
     sessionRef.current = session;
-    session.startNetworking(peer.clientId);
+    session.startNetworking(peer.clientId, room.seed);
+
+    // Drain any WebRTC SDP / ICE / peer_ready / Relay packets that arrived before session mounted!
+    if (earlySignalsRef.current.length > 0) {
+      const buffered = earlySignalsRef.current.splice(0, earlySignalsRef.current.length);
+      for (const sig of buffered) {
+        session.ingestSignal(sig);
+      }
+    }
   }, [inputDelay, myRole, netSim, room, settings.bgmEnabled, settings.sfxEnabled]);
 
   // 60Hz Online Combat & Spectator Render Loop
@@ -343,6 +488,7 @@ export function OnlineCrossplayScreen({
     let acc = 0;
     const STEP_MS = 1000 / 60;
     let lastHapticFrame = -99;
+    let telemetryTick = 0;
 
     const p1Part = room.participants.find((p) => p.role === "p1");
     const p2Part = room.participants.find((p) => p.role === "p2");
@@ -426,7 +572,8 @@ export function OnlineCrossplayScreen({
           });
         }
 
-        if (session.driver.state.frame % 6 === 0) {
+        telemetryTick++;
+        if (telemetryTick % 6 === 0) {
           setTelemetry(session.getTelemetry());
         }
       } else if (myRole === "spectator" && spectatorStateRef.current) {
@@ -541,15 +688,15 @@ export function OnlineCrossplayScreen({
     }
   };
 
-  // ==================== 1. ENTRY LOBBY MENU (NOT IN A ROOM YET) ====================
+  // ==================== 1. ENTRY LOBBY MENU + LIVE ROOMS BROWSER ====================
   if (!room) {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#0b0c0e] p-4 flex flex-col justify-center">
-        <div className="max-w-xl w-full mx-auto bg-[#14161a] border-2 border-[#22d3ee] p-5 flex flex-col gap-4 text-xs">
+      <div className="min-h-[100dvh] w-full bg-[#0b0c0e] p-3 sm:p-4 flex flex-col justify-center overflow-y-auto">
+        <div className="max-w-3xl w-full mx-auto bg-[#14161a] border-2 border-[#22d3ee] p-4 sm:p-5 flex flex-col gap-4 text-xs">
           <div className="flex items-center justify-between border-b border-[#2b2f38] pb-3">
             <div>
               <div className="text-[10px] text-[#22d3ee] font-bold tracking-widest">
-                WEBRTC P2P + VERCEL RELAY FALLBACK
+                WEBRTC P2P + 3-TIER FALLBACK (WS -&gt; SSE -&gt; HTTP POLL)
               </div>
               <h1 className="font-arcade text-sm sm:text-base text-[#f4f4f0] mt-1">
                 ONLINE CROSSPLAY LOBBY
@@ -585,21 +732,117 @@ export function OnlineCrossplayScreen({
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => void callRoomApi("quick_match")}
-              className="min-h-[48px] bg-[#e53935] text-[#0b0c0e] font-arcade text-[11px] font-bold px-3 py-2"
+              className="min-h-[46px] bg-[#e53935] text-[#0b0c0e] font-arcade text-[10px] font-bold px-3 py-2"
             >
               QUICK MATCH
             </button>
             <button
               type="button"
-              onClick={() => void callRoomApi("create")}
-              className="min-h-[48px] border-2 border-[#22d3ee] bg-[#102229] text-[#22d3ee] font-arcade text-[11px] font-bold px-3 py-2"
+              onClick={() => void callRoomApi("create", { isPublic: true })}
+              className="min-h-[46px] border-2 border-[#22d3ee] bg-[#102229] text-[#22d3ee] font-arcade text-[10px] font-bold px-3 py-2"
             >
-              CREATE PRIVATE ROOM
+              CREATE PUBLIC ROOM
             </button>
+            <button
+              type="button"
+              onClick={() => void callRoomApi("create", { isPublic: false })}
+              className="min-h-[46px] border border-[#f59e0b] bg-[#241d11] text-[#fde047] font-arcade text-[10px] font-bold px-3 py-2"
+            >
+              PRIVATE ROOM (CODE)
+            </button>
+          </div>
+
+          {/* Live Rooms Browser */}
+          <div className="border-t border-[#2b2f38] pt-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-arcade text-[10px] text-[#fde047]">
+                LIVE ROOMS BROWSER ({openRooms.length} OPEN)
+              </span>
+              <button
+                type="button"
+                onClick={() => void fetchOpenRooms()}
+                className="px-2.5 py-1 border border-[#2b2f38] bg-[#0b0c0e] text-[10px] text-[#22d3ee]"
+              >
+                {loadingRooms ? "REFRESHING..." : "REFRESH"}
+              </button>
+            </div>
+
+            {openRooms.length === 0 ? (
+              <div className="p-3 bg-[#0b0c0e] border border-[#2b2f38] text-[#6b7280] text-center">
+                No public rooms open right now. Click <strong>CREATE PUBLIC ROOM</strong> or{" "}
+                <strong>QUICK MATCH</strong> to start!
+              </div>
+            ) : (
+              <div className="max-h-48 overflow-y-auto flex flex-col gap-1.5">
+                {openRooms.map((item) => {
+                  const hostDef = FIGHTER_REGISTRY[item.hostFighterId];
+                  const stDef = STAGE_REGISTRY[item.stageId];
+                  const canJoinSlot = item.status === "staging" && item.playerCount < 2;
+                  return (
+                    <div
+                      key={item.roomCode}
+                      className="bg-[#0b0c0e] border border-[#2b2f38] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="px-1.5 py-0.5 bg-[#fde047] text-[#090a10] font-arcade text-[9px] font-bold">
+                          {item.roomCode}
+                        </span>
+                        <span className="font-bold text-[#f4f4f0] truncate">{item.hostName}</span>
+                        <span className="px-1 border border-[#3f4654] text-[9px] text-[#22d3ee]">
+                          [{item.hostPlatform}]
+                        </span>
+                        <span className="text-[10px] text-[#9ca3af]">
+                          {hostDef?.name ?? item.hostFighterId} · {stDef?.name ?? item.stageId}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-[10px] font-bold ${
+                            canJoinSlot ? "text-emerald-400" : "text-[#f59e0b]"
+                          }`}
+                        >
+                          {canJoinSlot
+                            ? `OPEN ${item.playerCount}/2`
+                            : `LIVE ${item.playerCount}/2 (${item.spectatorCount} SPEC)`}
+                        </span>
+                        {canJoinSlot ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void callRoomApi("join", {
+                                roomCode: item.roomCode,
+                                preferSpectator: false,
+                              })
+                            }
+                            className="px-3 py-1 bg-emerald-500 text-[#090a10] font-bold text-[10px]"
+                          >
+                            JOIN
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void callRoomApi("join", {
+                                roomCode: item.roomCode,
+                                preferSpectator: true,
+                              })
+                            }
+                            className="px-3 py-1 border border-[#22d3ee] bg-[#102229] text-[#22d3ee] font-bold text-[10px]"
+                          >
+                            WATCH
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="border-t border-[#2b2f38] pt-3 flex flex-col gap-2">
@@ -635,8 +878,8 @@ export function OnlineCrossplayScreen({
           </div>
 
           <div className="text-[11px] text-[#9ca3af] leading-relaxed border-t border-[#2b2f38] pt-2.5">
-            Tip: Open a second browser tab or scan/share your Room Link to a mobile phone on
-            4G/Wi-Fi to test Crossplay Rollback Netcode immediately.
+            Adaptive Relay Pacing: 60Hz WebRTC P2P · 30Hz WS Relay · 20Hz HTTP/SSE Relay. Anti-drop
+            SDP/ICE handshake queue &amp; 4G CGNAT auto-fallback active.
           </div>
         </div>
       </div>
@@ -649,29 +892,43 @@ export function OnlineCrossplayScreen({
     const p2 = room.participants.find((p) => p.role === "p2");
     const spectators = room.participants.filter((p) => p.role === "spectator");
     const me = room.participants.find((p) => p.clientId === clientId);
+    const myFighterDef = FIGHTER_REGISTRY[me?.fighterId ?? "goku"] ?? FIGHTER_LIST[0];
 
     return (
       <div className="min-h-[100dvh] w-full bg-[#0b0c0e] p-2 sm:p-4 flex flex-col justify-center overflow-y-auto">
-        <div className="max-w-4xl w-full mx-auto bg-[#14161a] border border-[#2b2f38] p-3 flex flex-col gap-2.5 text-xs">
+        <div className="max-w-5xl w-full mx-auto bg-[#14161a] border border-[#2b2f38] p-3 flex flex-col gap-2.5 text-xs">
           {/* Room Header + 1-Tap Share */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b2f38] pb-2">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-1 bg-[#fde047] text-[#090a10] font-arcade text-xs font-bold">
                 ROOM {room.roomCode}
               </span>
+              <span className="px-1.5 py-0.5 border border-[#3f4654] text-[10px] text-[#9ca3af]">
+                {room.isPublic === false ? "PRIVATE" : "PUBLIC"}
+              </span>
               <span className="text-[11px] text-[#9ca3af]">
-                SIGNAL: <strong className="text-[#22d3ee]">{signalKind.toUpperCase()}</strong> |{" "}
-                STORE: <strong>{room.backendMode.toUpperCase()}</strong>
+                SIGNAL: <strong className="text-[#22d3ee]">{formatSignalBadge(signalKind)}</strong>{" "}
+                | STORE: <strong>{room.backendMode.toUpperCase()}</strong>
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => {
+                  arcadeAudio.playSfx("ui_confirm");
+                  setCommandListOpen(true);
+                }}
+                className="min-h-[38px] px-2.5 py-1 border border-[#22d3ee] bg-[#102229] text-[#22d3ee] font-bold"
+              >
+                COMMAND LIST
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   window.open(`${window.location.origin}/?room=${room.roomCode}`, "_blank")
                 }
-                className="min-h-[40px] px-3 py-1.5 border border-[#f59e0b] bg-[#241d11] text-[#fde047] font-bold"
+                className="min-h-[38px] px-3 py-1 border border-[#f59e0b] bg-[#241d11] text-[#fde047] font-bold"
                 title="Open a 2nd browser tab directly into this room to test Rollback Netcode on 1 device"
               >
                 + OPEN 2ND TAB TEST
@@ -679,19 +936,25 @@ export function OnlineCrossplayScreen({
               <button
                 type="button"
                 onClick={handleShareInvite}
-                className="min-h-[40px] px-3.5 py-1.5 bg-[#22d3ee] text-[#090a10] font-bold"
+                className="min-h-[38px] px-3.5 py-1 bg-[#22d3ee] text-[#090a10] font-bold"
               >
-                SHARE / INVITE FRIEND
+                SHARE / INVITE
               </button>
               <button
                 type="button"
                 onClick={disconnectRoom}
-                className="min-h-[40px] px-3 py-1.5 border border-[#2b2f38] bg-[#0b0c0e] text-[#9ca3af]"
+                className="min-h-[38px] px-3 py-1 border border-[#2b2f38] bg-[#0b0c0e] text-[#9ca3af]"
               >
                 LEAVE
               </button>
             </div>
           </div>
+
+          {stagingNotice && (
+            <div className="px-3 py-2 border border-rose-500 bg-[#291416] text-rose-200 font-bold">
+              {stagingNotice}
+            </div>
+          )}
 
           {shareFeedback && (
             <div className="px-3 py-1.5 border border-[#22d3ee] bg-[#102229] text-[#22d3ee]">
@@ -744,10 +1007,10 @@ export function OnlineCrossplayScreen({
             ))}
           </div>
 
-          {/* Fighter, Palette, Stage & Input Delay Controls */}
+          {/* Fighter, Palette, Stage & Input Delay Controls (10 Fighters!) */}
           {me && me.role !== "spectator" ? (
             <div className="bg-[#0b0c0e] border border-[#2b2f38] p-3 flex flex-col gap-2.5">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                 {FIGHTER_LIST.map((f) => (
                   <button
                     key={f.id}
@@ -760,14 +1023,19 @@ export function OnlineCrossplayScreen({
                         ready: false,
                       });
                     }}
-                    className={`min-h-[44px] px-2.5 py-1.5 border text-left ${
+                    className={`min-h-[44px] px-2.5 py-1.5 border text-left relative ${
                       me.fighterId === f.id
                         ? "border-[#fde047] bg-[#241d11] text-[#fde047]"
                         : "border-[#2b2f38] text-[#f4f4f0]"
                     }`}
                   >
+                    {f.forms && f.forms.length > 1 && (
+                      <span className="absolute top-1 right-1 px-1 bg-[#fde047] text-[#090a10] text-[7px] font-bold">
+                        {f.forms.length}F
+                      </span>
+                    )}
                     <div className="font-arcade text-[10px]">{f.name}</div>
-                    <div className="text-[9px] text-[#9ca3af]">{f.archetype}</div>
+                    <div className="text-[9px] text-[#9ca3af] truncate">{f.archetype}</div>
                   </button>
                 ))}
               </div>
@@ -860,6 +1128,15 @@ export function OnlineCrossplayScreen({
             </div>
           )}
         </div>
+
+        {commandListOpen && (
+          <CommandListModal
+            p1Fighter={myFighterDef}
+            p2Fighter={FIGHTER_REGISTRY[p2?.fighterId ?? p1?.fighterId ?? "naruto"]}
+            initialTab={0}
+            onClose={() => setCommandListOpen(false)}
+          />
+        )}
       </div>
     );
   }
@@ -912,8 +1189,9 @@ export function OnlineCrossplayScreen({
                     : "bg-[#f59e0b] text-black"
                 }`}
               >
-                {telemetry.transport}
+                {telemetry.transport} {telemetry.relayHz}Hz
               </span>
+              <span className="text-[#22d3ee] font-bold">[{formatSignalBadge(signalKind)}]</span>
               <button
                 type="button"
                 onClick={() => setNetSimOpen((v) => !v)}
@@ -941,9 +1219,17 @@ export function OnlineCrossplayScreen({
           </div>
         )}
 
+        {/* Opponent Unstable Connection Warning (>4s silent before 12s disconnect timeout) */}
+        {peerDisconnectReason === "none" && telemetry.peerHealth === "unstable" && (
+          <div className="absolute top-8 left-1/2 -translate-x-1/2 z-25 bg-[#291416] border border-rose-500 px-3 py-1 text-[10px] text-rose-200 font-bold">
+            OPPONENT CONNECTION UNSTABLE ({Math.round(telemetry.silentMs / 1000)}s) — WAITING FOR
+            RECONNECT...
+          </div>
+        )}
+
         {/* Opponent Backgrounded Mobile Tab / Incoming Call Banner */}
-        {peerAwayBanner && (
-          <div className="absolute top-9 left-1/2 -translate-x-1/2 z-20 bg-[#241d11] border border-[#f59e0b] px-3 py-1 text-[10px] text-[#fde047]">
+        {peerAwayBanner && peerDisconnectReason === "none" && (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 bg-[#241d11] border border-[#f59e0b] px-3 py-1 text-[10px] text-[#fde047]">
             OPPONENT SWITCHED TAB / CALL — WAITING FOR RETURN...
           </div>
         )}
@@ -1082,6 +1368,42 @@ export function OnlineCrossplayScreen({
         />
       )}
 
+      {/* Opponent Disconnected Overlay Modal */}
+      {peerDisconnectReason !== "none" && matchResult === "none" && (
+        <div className="fixed inset-0 z-40 bg-[#0b0c0e]/85 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#14161a] border-2 border-rose-500 p-5 flex flex-col gap-3 text-xs">
+            <div className="font-arcade text-sm text-center text-rose-400">
+              OPPONENT DISCONNECTED
+            </div>
+            <div className="text-center text-[11px] text-[#cbd5e1]">
+              {peerDisconnectReason === "timeout"
+                ? "No packets received from opponent for 12 seconds (connection lost)."
+                : "Your opponent exited the room or closed their tab."}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPeerDisconnectReason("none");
+                void signalingRef.current?.send({
+                  type: "match_control",
+                  action: "return_staging",
+                });
+              }}
+              className="min-h-[44px] bg-[#22d3ee] text-[#090a10] font-arcade text-[10px] font-bold"
+            >
+              RETURN TO ROOM LOBBY
+            </button>
+            <button
+              type="button"
+              onClick={disconnectRoom}
+              className="min-h-[44px] border border-[#2b2f38] bg-[#0b0c0e] text-[#9ca3af]"
+            >
+              LEAVE ROOM
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Post-Match Online Rematch / Staging Modal */}
       {matchResult !== "none" && (
         <div className="fixed inset-0 z-40 bg-[#0b0c0e]/85 flex items-center justify-center p-4">
@@ -1094,7 +1416,8 @@ export function OnlineCrossplayScreen({
                   : "DRAW SET!"}
             </div>
             <div className="text-center text-[11px] text-[#9ca3af]">
-              TOTAL ROLLBACKS: {telemetry.totalRollbacks} | TRANSPORT: {telemetry.transport}
+              TOTAL ROLLBACKS: {telemetry.totalRollbacks} | TRANSPORT: {telemetry.transport} (
+              {telemetry.relayHz}Hz)
             </div>
 
             {myRole !== "spectator" && (

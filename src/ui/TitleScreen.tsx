@@ -27,7 +27,11 @@ const MENU_ITEMS: ReadonlyArray<{
   desc: string;
   badge?: string;
 }> = [
-  { id: "arcade", label: "ARCADE LADDER", desc: "3-Stage CPU Tournament (Normal -> Boss)" },
+  {
+    id: "arcade",
+    label: "ARCADE LADDER",
+    desc: "6-Stage Anime Tournament (Luffy -> Gojo -> Goku)",
+  },
   { id: "versus", label: "VERSUS BATTLE", desc: "Local 2P Keyboard / Gamepad or Spar vs CPU" },
   {
     id: "online",
@@ -51,12 +55,19 @@ export function TitleScreen({ registry, scanlines, onSelectAction }: TitleScreen
 
   // Live 60Hz CPU-vs-CPU Attract-Mode Demo Battle in Background!
   useEffect(() => {
+    const demoPairs = [
+      { p1: "naruto", p2: "sasuke", stage: "final_valley" },
+      { p1: "goku", p2: "gojo", stage: "crater_wasteland" },
+      { p1: "luffy", p2: "ichigo", stage: "shibuya_rooftop" },
+    ];
+    let demoIdx = 0;
+
     const state = createMatchState(registry, {
-      p1FighterId: "goku",
-      p2FighterId: "naruto",
+      p1FighterId: demoPairs[0].p1,
+      p2FighterId: demoPairs[0].p2,
       p1Palette: 0,
       p2Palette: 0,
-      stageId: "crater_wasteland",
+      stageId: demoPairs[0].stage,
       seed: 0x19992026,
       skipIntro: true,
     });
@@ -74,10 +85,12 @@ export function TitleScreen({ registry, scanlines, onSelectAction }: TitleScreen
       while (acc >= STEP) {
         acc -= STEP;
         if (state.roundPhase === "match_over" || state.frame > 1800) {
+          demoIdx = (demoIdx + 1) % demoPairs.length;
+          const pair = demoPairs[demoIdx];
           const reset = createMatchState(registry, {
-            p1FighterId: state.frame % 2 === 0 ? "goku" : "kairo",
-            p2FighterId: state.frame % 2 === 0 ? "naruto" : "akira",
-            stageId: state.frame % 2 === 0 ? "crater_wasteland" : "sakura_dojo",
+            p1FighterId: pair.p1,
+            p2FighterId: pair.p2,
+            stageId: pair.stage,
             seed: (state.rngState + 999) >>> 0,
             skipIntro: true,
           });

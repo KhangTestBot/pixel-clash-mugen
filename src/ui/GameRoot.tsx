@@ -30,35 +30,47 @@ import { VsSplashScreen } from "./VsSplashScreen";
 type ScreenRoute =
   "title" | "select" | "vs_splash" | "battle" | "replays" | "studio" | "options" | "online";
 
-const ARCADE_LADDER: ReadonlyArray<{
+export const ARCADE_LADDER: ReadonlyArray<{
   opponentId: string;
   stageId: string;
   difficulty: "normal" | "boss";
   banner: string;
 }> = [
   {
-    opponentId: "renji",
+    opponentId: "luffy",
     stageId: "shibuya_rooftop",
     difficulty: "normal",
-    banner: "ARCADE STAGE 1 // SHADOW CHALLENGER",
+    banner: "ARCADE STAGE 1/6 // STRAW HAT EMPEROR",
   },
   {
-    opponentId: "akira",
+    opponentId: "ichigo",
     stageId: "sakura_dojo",
     difficulty: "normal",
-    banner: "ARCADE STAGE 2 // CURSED SWORDSMAN",
+    banner: "ARCADE STAGE 2/6 // SUBSTITUTE SOUL REAPER",
+  },
+  {
+    opponentId: "sasuke",
+    stageId: "final_valley",
+    difficulty: "normal",
+    banner: "ARCADE STAGE 3/6 // UCHIHA LIGHTNING BLADE",
   },
   {
     opponentId: "naruto",
-    stageId: "sakura_dojo",
+    stageId: "final_valley",
     difficulty: "boss",
-    banner: "SEMI-FINAL // NINE-TAILS JINCHURIKI",
+    banner: "ARCADE STAGE 4/6 // NINE-TAILS JINCHURIKI",
+  },
+  {
+    opponentId: "gojo",
+    stageId: "shibuya_rooftop",
+    difficulty: "boss",
+    banner: "SEMI-FINAL 5/6 // THE STRONGEST SORCERER",
   },
   {
     opponentId: "goku",
     stageId: "crater_wasteland",
     difficulty: "boss",
-    banner: "FINAL STAGE // ULTRA INSTINCT LEGEND",
+    banner: "FINAL STAGE 6/6 // ULTRA INSTINCT LEGEND",
   },
 ];
 

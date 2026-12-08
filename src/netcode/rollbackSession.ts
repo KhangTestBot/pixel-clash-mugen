@@ -12,6 +12,7 @@ import {
   MAX_REDUNDANT_FRAMES,
 } from "./packets";
 import type { ClientRoomAction, PlatformBadge } from "./protocol";
+import type { SignalingTransportKind } from "./signalingClient";
 
 export interface NetworkSimConfig {
   extraPingMs: number;
@@ -33,22 +34,36 @@ export interface DesyncReport {
   remoteChecksum: number;
 }
 
+export type PeerConnectionHealth = "connected" | "unstable" | "disconnected";
+
 export interface NetcodeTelemetry {
   pingMs: number;
   rollbackFrames: number;
   totalRollbacks: number;
   inputDelay: number;
   transport: "P2P" | "RELAY" | "CONNECTING";
+  relayHz: 60 | 30 | 20;
   remotePlatform: PlatformBadge;
   frameAdvantage: number;
   stallingForPeer: boolean;
+  peerHealth: PeerConnectionHealth;
+  silentMs: number;
   desync: DesyncReport | null;
 }
+
+export type BufferedSignalingItem =
+  | { type: "webrtc_sdp"; sdpType: "offer" | "answer"; sdp: string; senderId?: string }
+  | { type: "webrtc_ice"; candidate: RTCIceCandidateInit }
+  | { type: "peer_ready"; seed: number; senderId?: string }
+  | { type: "relay_packet"; b64: string };
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun.cloudflare.com:3478" },
 ];
+
+export const PEER_UNSTABLE_MS = 4_000;
+export const PEER_DISCONNECT_TIMEOUT_MS = 12_000;
 
 export function resolveIceServers(): RTCIceServer[] {
   const raw = process.env.NEXT_PUBLIC_ICE_SERVERS;
@@ -68,15 +83,18 @@ export interface RollbackSessionOptions {
   readonly registry: FighterRegistry;
   readonly inputDelayFrames?: number;
   readonly sendSignal: (action: ClientRoomAction) => void | Promise<void>;
+  readonly getSignalingTransport?: () => SignalingTransportKind;
+  readonly onPeerDisconnect?: (reason: "timeout" | "peer_left") => void;
   readonly enableSpectatorBroadcast?: boolean;
 }
 
 /**
  * Production GGPO-Style Rollback Netcode Session for PC & Mobile Crossplay:
- * - Primary: Unordered, zero-retransmit WebRTC DataChannel (UDP-like)
- * - Automatic 3.5s Relay Fallback over Vercel WebSocket/SSE for 4G/5G Symmetric NAT
- * - 9-frame redundant binary input stream (heals up to 8 consecutive lost packets)
- * - Time-sync frame-advantage drift correction + 60-frame FNV-1a Checksum Desync Detector
+ * - Primary: Unordered, zero-retransmit WebRTC DataChannel (60Hz UDP-like)
+ * - Anti-Drop WebRTC Signaling Queue + Serialized SDP/ICE Chain + Auto-Offer Retry + `peer_ready` Handshake
+ * - Adaptive Relay Pacing: 30Hz over WebSocket Relay / 20Hz over SSE & HTTP Polling Relay (prevents 4G/Vercel congestion)
+ * - 9-frame redundant binary input stream (heals up to 8 consecutive lost packets even at 20Hz pacing!)
+ * - Time-sync drift correction, 60-frame FNV-1a Checksum Desync Detector, and 4s/12s Peer Disconnect Watchdog
  */
 export class RollbackSession {
   public readonly localSlot: PlayerSlot;
@@ -88,16 +106,41 @@ export class RollbackSession {
   private localPlatform: PlatformBadge;
   private remotePlatform: PlatformBadge = "PC";
   private readonly sendSignal: (action: ClientRoomAction) => void | Promise<void>;
+  private readonly getSignalingTransport?: () => SignalingTransportKind;
+  private readonly onPeerDisconnect?: (reason: "timeout" | "peer_left") => void;
   private readonly enableSpectatorBroadcast: boolean;
 
   private pc: RTCPeerConnection | null = null;
   private dc: RTCDataChannel | null = null;
+  private remoteClientId?: string;
+  private matchSeed = 0;
+
+  // Anti-drop WebRTC signaling buffers & retry state
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private localIceCandidates: RTCIceCandidateInit[] = [];
+  private earlySignalBuffer: BufferedSignalingItem[] = [];
+  private webrtcOpChain: Promise<void> = Promise.resolve();
+  private localOfferSdp: string | null = null;
+  private localAnswerSdp: string | null = null;
+  private hasRemoteSdp = false;
+  private offerRetryCount = 0;
+  private peerReadyRetryCount = 0;
+  private offerRetryTimer: ReturnType<typeof setInterval> | null = null;
+  private peerReadyTimer: ReturnType<typeof setInterval> | null = null;
+
+  private networkingStarted = false;
   private p2pOpen = false;
   private relayFallbackForcedByTimeout = false;
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+
+  // Adaptive Relay Pacing counter (counts 60Hz ticks when sending over Relay)
+  private relaySendTickCounter = 0;
+
+  // Peer disconnect watchdog
+  private lastRemoteActivityMs = Date.now();
+  private peerDisconnected = false;
 
   private localSentMasks = new Map<number, number>();
   private receivedRemoteFrames = new Set<number>();
@@ -118,6 +161,8 @@ export class RollbackSession {
     this.localPlatform = options.localPlatform;
     this.inputDelayFrames = Math.max(0, Math.min(4, options.inputDelayFrames ?? 2));
     this.sendSignal = options.sendSignal;
+    this.getSignalingTransport = options.getSignalingTransport;
+    this.onPeerDisconnect = options.onPeerDisconnect;
     this.enableSpectatorBroadcast = Boolean(options.enableSpectatorBroadcast);
 
     this.driver = new RollbackDriver(options.initialState, options.registry, 12);
@@ -132,9 +177,30 @@ export class RollbackSession {
     this.highestRemoteFrame = this.inputDelayFrames;
   }
 
-  /** Initiate WebRTC P2P handshake + 3.5-second 4G/5G Relay Fallback guard */
-  public startNetworking(remoteClientId?: string): void {
+  /** Compute current adaptive input broadcast rate: 60Hz P2P, 30Hz WS Relay, 20Hz SSE/HTTP Relay */
+  public getAdaptiveRelayHz(): 60 | 30 | 20 {
+    const canUseP2p =
+      !this.netSim.forceRelay && this.p2pOpen && this.dc && this.dc.readyState === "open";
+    if (canUseP2p) return 60;
+
+    const sigKind = this.getSignalingTransport?.() ?? "websocket";
+    return sigKind === "websocket" ? 30 : 20;
+  }
+
+  private getAdaptiveRelayStride(): number {
+    const hz = this.getAdaptiveRelayHz();
+    if (hz === 60) return 1;
+    if (hz === 30) return 2;
+    return 3;
+  }
+
+  /** Initiate WebRTC P2P handshake + Offer auto-retry + peer_ready + 3.5s Relay Fallback guard */
+  public startNetworking(remoteClientId?: string, matchSeed: number = 0): void {
     if (this.disposed) return;
+    this.networkingStarted = true;
+    this.remoteClientId = remoteClientId;
+    this.matchSeed = matchSeed;
+    this.lastRemoteActivityMs = Date.now();
 
     // 3.5-second automatic fallback to Relay if WebRTC ICE is blocked by 4G CGNAT
     this.fallbackTimer = setTimeout(() => {
@@ -143,14 +209,25 @@ export class RollbackSession {
       }
     }, 3500);
 
+    // 1s Ping + Peer Disconnect Watchdog
     this.pingTimer = setInterval(() => {
       if (this.disposed) return;
+      const nowMs = Date.now();
+      if (
+        !this.peerDisconnected &&
+        nowMs - this.lastRemoteActivityMs >= PEER_DISCONNECT_TIMEOUT_MS
+      ) {
+        this.peerDisconnected = true;
+        this.onPeerDisconnect?.("timeout");
+        return;
+      }
       const now32 = (Math.floor(performance.now()) & 0xffffffff) >>> 0;
       this.transmitPacket(encodePingPongPacket("ping", this.localSlot, now32));
     }, 1000);
 
     if (typeof RTCPeerConnection === "undefined") {
       this.relayFallbackForcedByTimeout = true;
+      this.drainEarlySignalBuffer();
       return;
     }
 
@@ -160,11 +237,20 @@ export class RollbackSession {
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate && !this.disposed) {
+          const candJson = ev.candidate.toJSON();
+          this.localIceCandidates.push(candJson);
           void this.sendSignal({
             type: "webrtc_ice",
             targetId: remoteClientId,
-            candidate: ev.candidate.toJSON(),
+            candidate: candJson,
           });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+          this.p2pOpen = false;
+          this.relayFallbackForcedByTimeout = true;
         }
       };
 
@@ -176,30 +262,99 @@ export class RollbackSession {
         });
         this.bindDataChannel(dc);
 
-        void (async () => {
+        this.enqueueWebRtcOp(async () => {
           try {
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
             if (offer.sdp) {
-              void this.sendSignal({
-                type: "webrtc_sdp",
-                targetId: remoteClientId,
-                sdpType: "offer",
-                sdp: offer.sdp,
-              });
+              this.localOfferSdp = offer.sdp;
+              this.sendCachedOffer(remoteClientId);
+              this.startOfferRetryLoop();
             }
           } catch {
             this.relayFallbackForcedByTimeout = true;
           }
-        })();
+        });
       } else {
         pc.ondatachannel = (ev) => {
           this.bindDataChannel(ev.channel);
         };
+        // P2 immediately announces `peer_ready` so P1 resends Offer + ICE even if P2 mounted late!
+        this.sendPeerReady();
+        this.startPeerReadyRetryLoop();
       }
     } catch {
       this.relayFallbackForcedByTimeout = true;
     }
+
+    this.drainEarlySignalBuffer();
+  }
+
+  private enqueueWebRtcOp(fn: () => Promise<void>): void {
+    this.webrtcOpChain = this.webrtcOpChain.then(fn).catch(() => {
+      // Keep chain alive after any single WebRTC state hiccup
+    });
+  }
+
+  private sendCachedOffer(targetId?: string): void {
+    if (!this.localOfferSdp || this.disposed) return;
+    void this.sendSignal({
+      type: "webrtc_sdp",
+      targetId: targetId ?? this.remoteClientId,
+      sdpType: "offer",
+      sdp: this.localOfferSdp,
+    });
+  }
+
+  private resendLocalIceCandidates(targetId?: string): void {
+    if (this.disposed) return;
+    for (const candidate of this.localIceCandidates) {
+      void this.sendSignal({
+        type: "webrtc_ice",
+        targetId: targetId ?? this.remoteClientId,
+        candidate,
+      });
+    }
+  }
+
+  private startOfferRetryLoop(): void {
+    if (this.offerRetryTimer || this.disposed) return;
+    this.offerRetryTimer = setInterval(() => {
+      if (this.disposed || this.p2pOpen || this.hasRemoteSdp || this.offerRetryCount >= 4) {
+        if (this.offerRetryTimer) {
+          clearInterval(this.offerRetryTimer);
+          this.offerRetryTimer = null;
+        }
+        return;
+      }
+      this.offerRetryCount++;
+      this.sendCachedOffer();
+      this.resendLocalIceCandidates();
+    }, 1100);
+  }
+
+  private sendPeerReady(): void {
+    if (this.disposed) return;
+    void this.sendSignal({
+      type: "peer_ready",
+      targetId: this.remoteClientId,
+      seed: this.matchSeed,
+    });
+  }
+
+  private startPeerReadyRetryLoop(): void {
+    if (this.peerReadyTimer || this.disposed) return;
+    this.peerReadyTimer = setInterval(() => {
+      if (this.disposed || this.p2pOpen || this.hasRemoteSdp || this.peerReadyRetryCount >= 5) {
+        if (this.peerReadyTimer) {
+          clearInterval(this.peerReadyTimer);
+          this.peerReadyTimer = null;
+        }
+        return;
+      }
+      this.peerReadyRetryCount++;
+      this.sendPeerReady();
+    }, 950);
   }
 
   private bindDataChannel(dc: RTCDataChannel): void {
@@ -208,9 +363,18 @@ export class RollbackSession {
 
     dc.onopen = () => {
       this.p2pOpen = true;
+      this.lastRemoteActivityMs = Date.now();
       if (this.fallbackTimer) {
         clearTimeout(this.fallbackTimer);
         this.fallbackTimer = null;
+      }
+      if (this.offerRetryTimer) {
+        clearInterval(this.offerRetryTimer);
+        this.offerRetryTimer = null;
+      }
+      if (this.peerReadyTimer) {
+        clearInterval(this.peerReadyTimer);
+        this.peerReadyTimer = null;
       }
     };
 
@@ -226,53 +390,164 @@ export class RollbackSession {
     };
   }
 
+  /**
+   * Anti-drop entry point for signals that arrive before or during WebRTC initialization.
+   * Buffers until `startNetworking()` completes, then drains in exact arrival order.
+   */
+  public ingestSignal(item: BufferedSignalingItem): void {
+    if (this.disposed) return;
+    if (!this.networkingStarted) {
+      if (this.earlySignalBuffer.length < 64) {
+        this.earlySignalBuffer.push(item);
+      }
+      return;
+    }
+
+    if (item.type === "webrtc_sdp") {
+      void this.handleRemoteSdp(item.sdpType, item.sdp, item.senderId);
+    } else if (item.type === "webrtc_ice") {
+      void this.handleRemoteIce(item.candidate);
+    } else if (item.type === "peer_ready") {
+      this.handlePeerReady(item.senderId);
+    } else if (item.type === "relay_packet") {
+      this.handleRelayPacketBase64(item.b64);
+    }
+  }
+
+  private drainEarlySignalBuffer(): void {
+    if (this.earlySignalBuffer.length === 0) return;
+    const queued = this.earlySignalBuffer.splice(0, this.earlySignalBuffer.length);
+    for (const item of queued) {
+      this.ingestSignal(item);
+    }
+  }
+
+  /** P1 responds to P2's `peer_ready` by immediately re-sending the cached Offer + gathered ICE candidates */
+  public handlePeerReady(senderClientId?: string): void {
+    if (this.disposed) return;
+    this.lastRemoteActivityMs = Date.now();
+    if (!this.networkingStarted) {
+      this.ingestSignal({ type: "peer_ready", seed: this.matchSeed, senderId: senderClientId });
+      return;
+    }
+    if (this.localSlot === 0 && !this.p2pOpen && !this.hasRemoteSdp) {
+      this.enqueueWebRtcOp(async () => {
+        if (this.localOfferSdp) {
+          this.sendCachedOffer(senderClientId);
+          this.resendLocalIceCandidates(senderClientId);
+        }
+      });
+    }
+  }
+
   public async handleRemoteSdp(
     sdpType: "offer" | "answer",
     sdp: string,
     senderClientId?: string,
   ): Promise<void> {
-    if (!this.pc || this.disposed) return;
-    try {
-      await this.pc.setRemoteDescription({ type: sdpType, sdp });
-      for (const cand of this.pendingIceCandidates) {
-        await this.pc.addIceCandidate(cand);
-      }
-      this.pendingIceCandidates = [];
+    if (this.disposed) return;
+    this.lastRemoteActivityMs = Date.now();
 
-      if (sdpType === "offer" && this.localSlot === 1) {
-        const answer = await this.pc.createAnswer();
-        await this.pc.setLocalDescription(answer);
-        if (answer.sdp) {
+    if (!this.networkingStarted) {
+      this.ingestSignal({ type: "webrtc_sdp", sdpType, sdp, senderId: senderClientId });
+      return;
+    }
+
+    this.enqueueWebRtcOp(async () => {
+      const pc = this.pc;
+      if (!pc || this.disposed) return;
+
+      try {
+        // Ignore duplicate Answer once P1 is already stable
+        if (sdpType === "answer" && pc.signalingState !== "have-local-offer") {
+          return;
+        }
+
+        // If P2 receives a retried Offer after already answering, simply resend our cached Answer + ICE!
+        if (
+          sdpType === "offer" &&
+          this.localSlot === 1 &&
+          this.localAnswerSdp &&
+          this.hasRemoteSdp
+        ) {
           void this.sendSignal({
             type: "webrtc_sdp",
-            targetId: senderClientId,
+            targetId: senderClientId ?? this.remoteClientId,
             sdpType: "answer",
-            sdp: answer.sdp,
+            sdp: this.localAnswerSdp,
           });
+          this.resendLocalIceCandidates(senderClientId);
+          return;
         }
+
+        await pc.setRemoteDescription({ type: sdpType, sdp });
+        this.hasRemoteSdp = true;
+
+        for (const cand of this.pendingIceCandidates) {
+          try {
+            await pc.addIceCandidate(cand);
+          } catch {
+            // Ignore non-fatal candidate error
+          }
+        }
+        this.pendingIceCandidates = [];
+
+        if (sdpType === "offer" && this.localSlot === 1) {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (answer.sdp) {
+            this.localAnswerSdp = answer.sdp;
+            void this.sendSignal({
+              type: "webrtc_sdp",
+              targetId: senderClientId ?? this.remoteClientId,
+              sdpType: "answer",
+              sdp: answer.sdp,
+            });
+          }
+        }
+      } catch {
+        this.relayFallbackForcedByTimeout = true;
       }
-    } catch {
-      this.relayFallbackForcedByTimeout = true;
-    }
+    });
+
+    await this.webrtcOpChain;
   }
 
   public async handleRemoteIce(candidate: RTCIceCandidateInit): Promise<void> {
-    if (!this.pc || this.disposed) return;
-    try {
-      if (this.pc.remoteDescription) {
-        await this.pc.addIceCandidate(candidate);
-      } else {
-        this.pendingIceCandidates.push(candidate);
-      }
-    } catch {
-      // Ignore non-fatal ICE candidate mismatch
+    if (this.disposed) return;
+    if (!this.networkingStarted) {
+      this.ingestSignal({ type: "webrtc_ice", candidate });
+      return;
     }
+
+    this.enqueueWebRtcOp(async () => {
+      const pc = this.pc;
+      if (!pc || this.disposed) return;
+      try {
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(candidate);
+        } else {
+          this.pendingIceCandidates.push(candidate);
+        }
+      } catch {
+        // Ignore non-fatal ICE candidate mismatch
+      }
+    });
+
+    await this.webrtcOpChain;
   }
 
-  /** Handle Relay Fallback packet arriving via WebSocket / SSE */
+  /** Handle Relay Fallback packet arriving via WebSocket / SSE / HTTP Polling */
   public handleRelayPacketBase64(b64: string): void {
     if (this.disposed) return;
     this.receiveRawBytes(base64ToBytes(b64));
+  }
+
+  /** Notify session immediately when server signals opponent left the room */
+  public markPeerDisconnected(): void {
+    if (this.peerDisconnected) return;
+    this.peerDisconnected = true;
+    this.onPeerDisconnect?.("peer_left");
   }
 
   private transmitPacket(bytes: Uint8Array): void {
@@ -303,7 +578,7 @@ export class RollbackSession {
         }
       }
 
-      // Send over Vercel WebSocket / SSE Relay channel (both during initial 0-3.5s ICE gathering AND on CGNAT fallback!)
+      // Send over Vercel WebSocket / SSE / HTTP Relay channel
       void this.sendSignal({
         type: "relay_packet",
         b64: bytesToBase64(bytes),
@@ -332,6 +607,8 @@ export class RollbackSession {
   public receiveRawBytes(bytes: Uint8Array): void {
     const pkt = decodeNetPacket(bytes);
     if (!pkt || pkt.slot === this.localSlot) return;
+
+    this.lastRemoteActivityMs = Date.now();
 
     if (pkt.kind === "ping") {
       this.transmitPacket(encodePingPongPacket("pong", this.localSlot, pkt.timestampLow32));
@@ -394,19 +671,27 @@ export class RollbackSession {
 
   /**
    * Called once per 60Hz tick with the local player's raw bitmask.
-   * Handles Input Delay scheduling, redundant packet transmission, Rift stall protection,
-   * Time-Sync drift adjustment, and 60-frame checksum verification.
+   * Handles Input Delay scheduling, adaptive-paced redundant packet transmission (60Hz P2P / 30Hz WS / 20Hz HTTP),
+   * Rift stall protection, Time-Sync drift adjustment, and 60-frame checksum verification.
    */
   public tick60Hz(localMask: number): MatchState {
+    if (this.peerDisconnected) {
+      return this.driver.state;
+    }
+
     const currentFrame = this.driver.state.frame;
+    const stride = this.getAdaptiveRelayStride();
 
     // 1. Rift Stall Guard: Never advance > 10 frames ahead of highest confirmed remote input
     //    so we never overflow the 12-frame SnapshotRingBuffer during a network spike!
     const leadOverRemote = currentFrame - this.highestRemoteFrame;
     if (leadOverRemote >= 10) {
       this.stallingForPeer = true;
-      // Re-broadcast latest local input packet while waiting so peer catches up!
-      this.broadcastRedundantInputs(currentFrame + this.inputDelayFrames);
+      // Re-broadcast latest local input packet at adaptive pace so peer catches up without flooding 4G!
+      if (this.relaySendTickCounter % stride === 0) {
+        this.broadcastRedundantInputs(currentFrame + this.inputDelayFrames);
+      }
+      this.relaySendTickCounter++;
       return this.driver.state;
     }
     this.stallingForPeer = false;
@@ -433,8 +718,11 @@ export class RollbackSession {
       this.localSentMasks.delete(targetInputFrame - 64);
     }
 
-    // 4. Broadcast 28-byte redundant input packet (targetInputFrame .. targetInputFrame - 8)
-    this.broadcastRedundantInputs(targetInputFrame);
+    // 4. Broadcast 28-byte redundant input packet with adaptive pacing (60Hz P2P / 30Hz WS / 20Hz HTTP)!
+    if (this.relaySendTickCounter % stride === 0) {
+      this.broadcastRedundantInputs(targetInputFrame);
+    }
+    this.relaySendTickCounter++;
 
     // 5. Advance deterministic simulation by 1 frame
     const nextState = this.driver.advanceFrame();
@@ -469,6 +757,12 @@ export class RollbackSession {
     return nextState;
   }
 
+  /** Force an immediate redundant input sync packet (useful for clean tail flush & testing) */
+  public flushLatestInputs(): void {
+    const latest = this.driver.state.frame + this.inputDelayFrames;
+    this.broadcastRedundantInputs(latest);
+  }
+
   private broadcastRedundantInputs(latestTargetFrame: number): void {
     const masks: number[] = [];
     for (let i = 0; i < MAX_REDUNDANT_FRAMES; i++) {
@@ -496,23 +790,38 @@ export class RollbackSession {
           ? "RELAY"
           : "CONNECTING";
 
+    const silentMs = this.networkingStarted
+      ? Math.max(0, Date.now() - this.lastRemoteActivityMs)
+      : 0;
+    const peerHealth: PeerConnectionHealth = this.peerDisconnected
+      ? "disconnected"
+      : silentMs >= PEER_UNSTABLE_MS
+        ? "unstable"
+        : "connected";
+
     return {
       pingMs: this.pingMs + this.netSim.extraPingMs,
       rollbackFrames: this.driver.lastRollbackDepth,
       totalRollbacks: this.driver.totalRollbacks,
       inputDelay: this.inputDelayFrames,
       transport,
+      relayHz: this.getAdaptiveRelayHz(),
       remotePlatform: this.remotePlatform,
       frameAdvantage: this.driver.state.frame - this.highestRemoteFrame,
       stallingForPeer: this.stallingForPeer,
+      peerHealth,
+      silentMs,
       desync: this.desync,
     };
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.earlySignalBuffer = [];
     if (this.fallbackTimer) clearTimeout(this.fallbackTimer);
     if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.offerRetryTimer) clearInterval(this.offerRetryTimer);
+    if (this.peerReadyTimer) clearInterval(this.peerReadyTimer);
     if (this.dc) {
       try {
         this.dc.close();

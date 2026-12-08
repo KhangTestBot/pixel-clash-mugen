@@ -20,21 +20,38 @@ export interface RoomState {
   seed: number;
   matchNumber: number;
   isPublicQueue: boolean;
+  /** Whether this room appears in the Live Rooms Browser */
+  isPublic?: boolean;
   backendMode: "upstash-redis" | "local-memory";
   createdAtMs: number;
   updatedAtMs: number;
   participants: RoomParticipant[];
 }
 
+export interface RoomListingItem {
+  roomCode: string;
+  hostName: string;
+  hostPlatform: PlatformBadge;
+  hostFighterId: string;
+  stageId: string;
+  status: "staging" | "fighting";
+  playerCount: number;
+  spectatorCount: number;
+  isPublic: boolean;
+  updatedAtMs: number;
+}
+
 export type RoomEventPayload =
   | { type: "room_snapshot"; room: RoomState }
   | { type: "webrtc_sdp"; sdpType: "offer" | "answer"; sdp: string }
   | { type: "webrtc_ice"; candidate: RTCIceCandidateInit }
+  | { type: "peer_ready"; seed: number }
   | { type: "relay_packet"; b64: string }
   | { type: "spectator_frame"; frame: number; p1Mask: number; p2Mask: number }
   | {
       type: "match_control";
-      action: "rematch" | "return_staging" | "presence_away" | "presence_back";
+      action:
+        "rematch" | "return_staging" | "presence_away" | "presence_back" | "peer_disconnected";
     };
 
 export interface RoomEnvelope {
@@ -56,11 +73,13 @@ export type ClientRoomAction =
     }
   | { type: "webrtc_sdp"; targetId?: string; sdpType: "offer" | "answer"; sdp: string }
   | { type: "webrtc_ice"; targetId?: string; candidate: RTCIceCandidateInit }
+  | { type: "peer_ready"; targetId?: string; seed: number }
   | { type: "relay_packet"; b64: string }
   | { type: "spectator_frame"; frame: number; p1Mask: number; p2Mask: number }
   | {
       type: "match_control";
-      action: "rematch" | "return_staging" | "presence_away" | "presence_back";
+      action:
+        "rematch" | "return_staging" | "presence_away" | "presence_back" | "peer_disconnected";
     }
   | { type: "heartbeat" }
   | { type: "leave_room" };

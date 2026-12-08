@@ -30,6 +30,7 @@ import {
 import { pollGamepads } from "@/input/gamepadPoller";
 import { AfterimageTracker, renderBattleScene } from "@/renderer/battleRenderer";
 import { STAGE_LIST, STAGE_REGISTRY } from "@/stages/stages";
+import { CommandListModal } from "./CommandListModal";
 import { TouchArcadePad } from "./TouchArcadePad";
 
 export type DummyBehavior = "stand" | "crouch" | "auto_block" | "jump" | "counter_jab" | "cpu_spar";
@@ -92,6 +93,7 @@ export function BattleScreen({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [paused, setPaused] = useState(false);
+  const [commandListOpen, setCommandListOpen] = useState(false);
   const [hudEditMode, setHudEditMode] = useState(false);
   const [matchOverOutcome, setMatchOverOutcome] = useState<"none" | "p1" | "p2" | "draw">("none");
   const [savedReplay, setSavedReplay] = useState<MatchReplayData | null>(null);
@@ -217,7 +219,11 @@ export function BattleScreen({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Escape") {
         e.preventDefault();
-        setPaused((p) => !p);
+        setCommandListOpen((open) => {
+          if (open) return false;
+          setPaused((p) => !p);
+          return false;
+        });
         return;
       }
       if (liveOptsRef.current.p1Lookup[e.code] || liveOptsRef.current.p2Lookup[e.code]) {
@@ -606,13 +612,15 @@ export function BattleScreen({
       )}
 
       {/* Pause or Post-Match Modal */}
-      {(paused || matchOverOutcome !== "none") && !hudEditMode && (
+      {(paused || matchOverOutcome !== "none") && !hudEditMode && !commandListOpen && (
         <div className="fixed inset-0 z-40 bg-[#0b0c0e]/85 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#14161a] border-2 border-[#e53935] p-5 flex flex-col gap-3">
             <div className="font-arcade text-sm text-center text-[#fde047]">
               {matchOverOutcome !== "none"
                 ? matchOverOutcome === "p1"
-                  ? "PLAYER 1 VICTORY!"
+                  ? mode === "arcade" && !onNextArcadeStage
+                    ? "ARCADE CHAMPION!"
+                    : "PLAYER 1 VICTORY!"
                   : matchOverOutcome === "p2"
                     ? "PLAYER 2 VICTORY!"
                     : "DOUBLE K.O. DRAW!"
@@ -636,6 +644,19 @@ export function BattleScreen({
                 className="min-h-[44px] w-full bg-[#e53935] text-[#0b0c0e] font-arcade text-xs font-bold"
               >
                 RESUME FIGHT
+              </button>
+            )}
+
+            {registry[p1FighterId] && (
+              <button
+                type="button"
+                onClick={() => {
+                  arcadeAudio.playSfx("ui_confirm");
+                  setCommandListOpen(true);
+                }}
+                className="min-h-[44px] w-full border border-[#22d3ee] bg-[#102229] text-[#22d3ee] font-bold text-xs"
+              >
+                COMMAND LIST (MOVES &amp; FORMS)
               </button>
             )}
 
@@ -687,6 +708,15 @@ export function BattleScreen({
             </button>
           </div>
         </div>
+      )}
+
+      {commandListOpen && registry[p1FighterId] && (
+        <CommandListModal
+          p1Fighter={registry[p1FighterId]}
+          p2Fighter={registry[p2FighterId]}
+          initialTab={0}
+          onClose={() => setCommandListOpen(false)}
+        />
       )}
     </div>
   );

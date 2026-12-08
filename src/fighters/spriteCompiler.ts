@@ -813,6 +813,103 @@ function drawHairAndHead(
         g.set(hx + 4, hy - 1, 2);
       }
     }
+  } else if (fighterId === "luffy") {
+    // Scar under left eye
+    g.set(hx + 2, hy + 2, 1);
+    g.set(hx + 3, hy + 2, 9);
+    if (formIndex === 2) {
+      // GEAR 5 SUN GOD NIKA: Wild Billowing White Cloud Hair + Radiant Eyes!
+      g.disc(hx - 1, hy - 5, 5.6, 15);
+      g.limb(hx - 3, hy - 5, hx - 10, hy - 13, 2.5, 15, 13);
+      g.limb(hx - 1, hy - 6, hx - 2, hy - 16, 2.6, 15, 13);
+      g.limb(hx + 2, hy - 6, hx + 7, hy - 14, 2.4, 15, 13);
+      g.limb(hx + 3, hy - 4, hx + 10, hy - 9, 2.0, 13, 14);
+      if (!hurt) {
+        g.set(hx + 3, hy - 1, 7);
+      }
+    } else {
+      // Shaggy Black Hair + Iconic Golden Straw Hat with Red Band!
+      g.disc(hx - 1, hy - 4, 5.0, 10);
+      g.limb(hx - 3, hy - 3, hx - 8, hy - 5, 1.8, 10, 12);
+      g.limb(hx + 2, hy - 4, hx + 6, hy - 6, 1.6, 10, 12);
+      if (formIndex === 0) {
+        // Straw Hat worn on head (wide brim + dome + red ribbon)
+        g.rect(hx - 10, hy - 6, 20, 2, 7);
+        g.rect(hx - 6, hy - 8, 12, 2, 2);
+        g.disc(hx, hy - 9, 4.4, 7);
+        g.rect(hx - 5, hy - 7, 10, 1, 2);
+      } else {
+        // Gear 4 Bounceman: Intense spiky dark hair + dark Haki eye rim
+        g.limb(hx - 2, hy - 5, hx - 7, hy - 12, 2.1, 10, 12);
+        g.limb(hx + 1, hy - 6, hx + 5, hy - 12, 2.0, 10, 12);
+        if (!hurt) {
+          g.set(hx + 1, hy - 2, 1);
+          g.set(hx + 4, hy - 1, 2);
+        }
+      }
+    }
+  } else if (fighterId === "ichigo") {
+    // Iconic Spiky Orange Soul Reaper Hair
+    g.disc(hx - 1, hy - 4, 5.2, 10);
+    g.limb(hx - 3, hy - 5, hx - 10, hy - 9, 2.2, 10, 12);
+    g.limb(hx - 1, hy - 6, hx - 3, hy - 13, 2.2, 11, 10);
+    g.limb(hx + 1, hy - 6, hx + 5, hy - 12, 2.1, 11, 10);
+    g.limb(hx + 3, hy - 5, hx + 8, hy - 7, 1.9, 10, 12);
+    if (formIndex === 2) {
+      // VASTO LORDE HOLLOW MASK: White Skull Visor + Twin Curved Horns + Glowing Eyes!
+      g.disc(hx + 1, hy, 5.4, 13);
+      g.rect(hx - 1, hy - 2, 6, 4, 13);
+      // Crimson mask stripes
+      g.set(hx, hy - 2, 7);
+      g.set(hx + 1, hy + 2, 7);
+      // Hollow eyes (black sclera + glowing crimson/yellow iris)
+      g.rect(hx + 1, hy - 1, 4, 2, 1);
+      g.set(hx + 3, hy - 1, 14);
+      // Twin massive forward-swept white horns!
+      g.limb(hx - 2, hy - 6, hx - 6, hy - 15, 2.0, 13, 12);
+      g.limb(hx + 2, hy - 6, hx + 10, hy - 14, 2.1, 13, 15);
+    }
+  } else if (fighterId === "sasuke") {
+    // Iconic Uchiha Duck-Butt Spiky Back Hair + Face-Framing Front Bangs!
+    g.disc(hx - 1, hy - 4, 5.2, 10);
+    // Swept back sharp Uchiha spikes
+    g.limb(hx - 3, hy - 4, hx - 12, hy - 8, 2.2, 10, 12);
+    g.limb(hx - 3, hy - 2, hx - 11, hy - 2, 2.0, 10, 12);
+    g.limb(hx - 2, hy - 6, hx - 8, hy - 12, 2.1, 11, 10);
+    // Long front bangs framing cheek
+    g.limb(hx + 3, hy - 4, hx + 5, hy + 2, 1.5, 10, 12);
+    g.limb(hx + 1, hy - 5, hx + 4, hy - 1, 1.4, 11, 10);
+    // Sharingan / Mangekyo crimson eye or Rinnegan violet eye!
+    if (!hurt) {
+      if (formIndex === 1) {
+        g.set(hx + 2, hy - 1, 7);
+        g.set(hx + 3, hy - 1, 7);
+      } else if (formIndex === 2) {
+        g.set(hx + 2, hy - 1, 14);
+        g.set(hx + 3, hy - 1, 15);
+      } else {
+        g.set(hx + 3, hy - 1, 7);
+      }
+    }
+  } else if (fighterId === "gojo") {
+    // Tall Spiky Silver-White Hair
+    g.disc(hx - 1, hy - 5, 5.4, 10);
+    g.limb(hx - 3, hy - 6, hx - 9, hy - 14, 2.2, 10, 12);
+    g.limb(hx - 1, hy - 6, hx - 2, hy - 16, 2.4, 11, 10);
+    g.limb(hx + 1, hy - 6, hx + 4, hy - 15, 2.3, 11, 10);
+    g.limb(hx + 3, hy - 5, hx + 9, hy - 11, 2.0, 10, 12);
+    if (formIndex === 0) {
+      // Iconic Black Jujutsu Blindfold wrapped across eyes!
+      g.rect(hx - 5, hy - 3, 11, 4, 1);
+      g.rect(hx - 4, hy - 2, 9, 2, 5);
+    } else {
+      // SIX EYES UNSEALED: Piercing Glowing Electric Cyan Eyes + Radiant Brow!
+      if (!hurt) {
+        g.rect(hx + 1, hy - 1, 4, 2, 15);
+        g.set(hx + 3, hy - 1, 14);
+        g.set(hx + 2, hy - 1, 14);
+      }
+    }
   } else if (fighterId === "kairo") {
     // Spiky Shonen Hair + Trailing Headband
     g.disc(hx - 1, hy - 4, 5.0, 10);
@@ -876,7 +973,7 @@ export function compileFighterPoseGrid(
   const headX = chestX + rig.headOffX;
   const headY = chestY + rig.headOffY;
 
-  // 1. Back Accessories (Scarf / Haori / Floating Mecha Drones / Sage Scroll / Truth-Seeking Orbs)
+  // 1. Back Accessories (Scarf / Haori / Floating Mecha Drones / Sage Scroll / Truth-Seeking Orbs / Hagoromo / Susanoo)
   if (fighterId === "naruto" && formIndex === 1) {
     // Toad Sage Mode: Flared Red Sage Coat + Giant Horizontal Summoning Scroll on Lower Back!
     g.limb(chestX - 2, chestY + 4, rig.hipX - 11 - rig.scarfWave, rig.hipY + 8, 4.0, 2, 3);
@@ -895,6 +992,54 @@ export function compileFighterPoseGrid(
     for (const [ox, oy] of orbOffsets) {
       g.disc(chestX + ox, chestY + oy, 2.6, 14);
       g.disc(chestX + ox, chestY + oy, 1.8, 1);
+    }
+  } else if (fighterId === "luffy") {
+    if (formIndex === 1) {
+      // Gear 4: Swirling Steam Cloud Ring floating behind shoulders + Straw Hat on back!
+      g.arc(chestX, chestY - 2, 16, 11, -2.9, -0.25, 2.2, 13, 15);
+      g.disc(chestX - 14, chestY + 2, 3.0, 13);
+      g.disc(chestX + 13, chestY + 2, 2.8, 13);
+    } else if (formIndex === 2) {
+      // Gear 5 Sun God Nika: Iconic White Hagoromo Cloud Ribbon floating in an arch!
+      g.arc(chestX, chestY - 4, 18, 13, -2.95, -0.2, 2.6, 15, 13);
+      g.limb(chestX - 16, chestY + 3, chestX - 20 - rig.scarfWave, chestY + 11, 2.2, 15, 13);
+      g.limb(chestX + 15, chestY + 3, chestX + 18, chestY + 10, 2.0, 15, 13);
+    } else {
+      // Base Captain Sash
+      g.limb(rig.hipX - 3, rig.hipY, rig.hipX - 11 - rig.scarfWave, rig.hipY + 7, 1.8, 7, 3);
+    }
+  } else if (fighterId === "ichigo") {
+    if (formIndex === 1) {
+      // Bankai: Flowing Black-and-Crimson Tensa Zangetsu Coat Tails!
+      g.limb(chestX - 3, chestY + 5, rig.hipX - 14 - rig.scarfWave, rig.hipY + 12, 4.6, 2, 5);
+      g.limb(chestX - 2, chestY + 7, rig.hipX - 10 - rig.scarfWave, rig.hipY + 11, 2.4, 5, 7);
+    } else if (formIndex === 2) {
+      // Vasto Lorde Hollow: Tattered White/Black Cloak + Flowing Orange Mane!
+      g.limb(chestX - 3, chestY + 2, rig.hipX - 15 - rig.scarfWave, rig.hipY + 10, 4.4, 2, 5);
+      g.limb(headX - 4, headY, chestX - 13 - rig.scarfWave, chestY + 8, 3.0, 10, 12);
+    } else {
+      // Shikai: Back-slung White Sash Ribbon
+      g.limb(chestX - 3, chestY + 2, rig.hipX - 11 - rig.scarfWave, rig.hipY + 5, 2.0, 5, 6);
+    }
+  } else if (fighterId === "sasuke") {
+    if (formIndex === 2) {
+      // Rinnegan Susanoo: Twin Ethereal Violet Chakra Wings behind shoulders!
+      g.limb(chestX - 4, chestY + 2, chestX - 21 - rig.scarfWave, chestY - 12, 3.2, 14, 5);
+      g.limb(chestX - 4, chestY + 6, chestX - 19 - rig.scarfWave, chestY + 2, 2.6, 14, 5);
+      g.limb(chestX + 4, chestY + 1, chestX + 18, chestY - 11, 2.6, 14, 15);
+    } else if (formIndex === 1) {
+      // Mangekyo Sharingan: Curved Purple Susanoo Ribcage Energy Arc!
+      g.arc(chestX, chestY + 4, 15, 16, -2.5, -0.6, 2.0, 14, 7);
+    }
+    // Purple Shimenawa Rope Bow + Kusanagi Scabbard at waist
+    g.limb(rig.hipX - 4, rig.hipY, rig.hipX - 12 - rig.scarfWave, rig.hipY + 6, 2.4, 7, 5);
+    g.limb(rig.hipX - 13, rig.hipY + 4, rig.hipX + 7, rig.hipY - 2, 1.4, 6, 5);
+  } else if (fighterId === "gojo") {
+    if (formIndex >= 1) {
+      // Six Eyes Unsealed: Twin Floating Crystalline Limitless Infinity Rings!
+      g.arc(chestX, chestY - 2, 18, 18, -2.8, -0.3, 1.6, 14, 15);
+      g.disc(chestX - 15, chestY - 8 - (rig.scarfWave % 2), 2.4, 14);
+      g.disc(chestX + 14, chestY - 10 + (rig.scarfWave % 2), 2.4, 15);
     }
   } else if (fighterId === "goku") {
     // Goku Navy Sash Belt Tails fluttering at hip
@@ -956,8 +1101,9 @@ export function compileFighterPoseGrid(
   g.disc(rig.lHand[0], rig.lHand[1], 2.5, 5);
 
   // 4. Torso & Character Outfit
-  g.limb(rig.hipX, rig.hipY, chestX, chestY + 2, 5.4, 2, 3);
-  g.limb(chestX + 1, chestY + 3, rig.hipX + 1, rig.hipY - 2, 3.6, 4, 2);
+  const torsoRadius = fighterId === "luffy" && formIndex === 1 ? 7.2 : 5.4;
+  g.limb(rig.hipX, rig.hipY, chestX, chestY + 2, torsoRadius, 2, 3);
+  g.limb(chestX + 1, chestY + 3, rig.hipX + 1, rig.hipY - 2, torsoRadius - 1.8, 4, 2);
 
   // Collar / Vest / Armor accents
   if (fighterId === "goku") {
@@ -969,6 +1115,38 @@ export function compileFighterPoseGrid(
   } else if (fighterId === "naruto") {
     // Shippuden Black Upper Jacket Yoke (or Six Paths Magatama markings in KCM!)
     g.rect(chestX - 5, chestY + 1, 10, 6, formIndex === 2 ? 1 : 5);
+    g.rect(rig.hipX - 5, rig.hipY - 2, 11, 2, 5);
+  } else if (fighterId === "luffy") {
+    // Open pirate vest showing bare chest + iconic X-scar + yellow waist sash!
+    g.rect(chestX - 2, chestY + 3, 6, 9, formIndex === 1 ? 5 : 8);
+    // X-shaped chest scar
+    g.set(chestX, chestY + 5, 9);
+    g.set(chestX + 2, chestY + 5, 9);
+    g.set(chestX + 1, chestY + 6, 9);
+    g.set(chestX, chestY + 7, 9);
+    g.set(chestX + 2, chestY + 7, 9);
+    g.rect(rig.hipX - 6, rig.hipY - 2, 12, 3, 7);
+  } else if (fighterId === "ichigo") {
+    if (formIndex === 2) {
+      // Vasto Lorde Hollow: Dark Hollow Hole on Center Chest!
+      g.rect(chestX - 2, chestY + 2, 6, 9, 8);
+      g.disc(chestX + 1, chestY + 6, 2.2, 1);
+      g.rect(rig.hipX - 6, rig.hipY - 2, 12, 3, 5);
+    } else {
+      // Shihakusho White Diagonal Strap + Waist Sash
+      g.limb(chestX - 4, chestY + 2, rig.hipX + 4, rig.hipY - 1, 1.8, 5, 13);
+      g.rect(rig.hipX - 6, rig.hipY - 2, 12, 3, 5);
+    }
+  } else if (fighterId === "sasuke") {
+    // High-collar open chest Uchiha shirt + thick Purple Rope Belt!
+    g.rect(chestX - 1, chestY + 2, 4, 6, 8);
+    g.rect(rig.hipX - 6, rig.hipY - 2, 13, 4, 7);
+    g.rect(rig.hipX - 5, rig.hipY + 1, 10, 4, 5);
+  } else if (fighterId === "gojo") {
+    // Sleek High-Collar Tokyo Jujutsu Tech Jacket + Gold Button!
+    g.rect(chestX - 5, chestY, 10, 12, 2);
+    g.rect(chestX - 3, chestY - 1, 7, 3, 5);
+    g.set(chestX + 2, chestY + 3, 7);
     g.rect(rig.hipX - 5, rig.hipY - 2, 11, 2, 5);
   } else if (fighterId === "kairo") {
     // V-neck martial gi + belt
@@ -993,17 +1171,32 @@ export function compileFighterPoseGrid(
   // 5. Front Leg (Right leg with cel-highlight)
   const rKneeX = Math.round((rig.hipX + rig.rFoot[0]) * 0.5 + 3);
   const rKneeY = Math.round((rig.hipY + rig.rFoot[1]) * 0.5 - 2);
-  const legMain = fighterId === "yuki" ? 5 : 2;
-  const legShad = fighterId === "yuki" ? 6 : 3;
+  const legMain = fighterId === "yuki" || fighterId === "luffy" || fighterId === "sasuke" ? 5 : 2;
+  const legShad = fighterId === "yuki" || fighterId === "luffy" || fighterId === "sasuke" ? 6 : 3;
   g.limb(rig.hipX + 2, rig.hipY, rKneeX, rKneeY, 3.5, legMain, legShad);
-  // Goku wears loose orange gi pants down to navy boots; Naruto wears orange pants + white leg pouch
-  const shinMain = fighterId === "goku" || fighterId === "naruto" ? 2 : 5;
-  const shinShad = fighterId === "goku" || fighterId === "naruto" ? 3 : 6;
+  const shinMain =
+    fighterId === "goku" || fighterId === "naruto" || fighterId === "ichigo" || fighterId === "gojo"
+      ? 2
+      : fighterId === "luffy"
+        ? 8
+        : 5;
+  const shinShad =
+    fighterId === "goku" || fighterId === "naruto" || fighterId === "ichigo" || fighterId === "gojo"
+      ? 3
+      : fighterId === "luffy"
+        ? 9
+        : 6;
   g.limb(rKneeX, rKneeY, rig.rFoot[0], rig.rFoot[1], 2.9, shinMain, shinShad);
   if (fighterId === "naruto") {
     g.rect(rKneeX - 1, rKneeY - 2, 4, 3, 13); // White kunai leg bandage
   }
-  g.rect(rig.rFoot[0] - 2, rig.rFoot[1] - 2, 8, 4, fighterId === "goku" ? 5 : 7);
+  g.rect(
+    rig.rFoot[0] - 2,
+    rig.rFoot[1] - 2,
+    8,
+    4,
+    fighterId === "goku" || fighterId === "gojo" ? 5 : 7,
+  );
 
   // 6. Head & Hair
   drawHairAndHead(g, fighterId, headX, headY, pose, rig.scarfWave, formIndex);
@@ -1018,15 +1211,49 @@ export function compileFighterPoseGrid(
     // Navy blue shoulder sleeve cap
     g.disc(chestX + 3, chestY + 3, 3.0, 5);
   }
-  g.limb(rElbowX, rElbowY, rig.rHand[0], rig.rHand[1], 2.4, 8, 9);
-  g.disc(rig.rHand[0], rig.rHand[1], 2.8, fighterId === "goku" ? 5 : 7);
+  const forearmMain = fighterId === "luffy" && formIndex === 1 ? 5 : 8;
+  const forearmShad = fighterId === "luffy" && formIndex === 1 ? 1 : 9;
+  g.limb(rElbowX, rElbowY, rig.rHand[0], rig.rHand[1], 2.4, forearmMain, forearmShad);
 
-  // Katana blade for Akira (and kunai for Renji!)
+  // Luffy stretchy rubber fist extension on punch poses!
+  if (
+    fighterId === "luffy" &&
+    (pose === "medium" || pose === "special_1" || pose === "special_2")
+  ) {
+    const extX = pose === "special_2" ? rig.rHand[0] + 6 : rig.rHand[0] + 14;
+    const extY = pose === "special_2" ? rig.rHand[1] - 10 : rig.rHand[1];
+    g.limb(rig.rHand[0], rig.rHand[1], extX, extY, 2.2, forearmMain, forearmShad);
+    g.disc(extX, extY, formIndex >= 1 ? 5.2 : 3.8, formIndex === 1 ? 5 : formIndex === 2 ? 15 : 8);
+  } else {
+    g.disc(rig.rHand[0], rig.rHand[1], 2.8, fighterId === "goku" || fighterId === "gojo" ? 5 : 7);
+  }
+
+  // Blades: Katana for Akira, Zangetsu Cleaver/Tensa Zangetsu for Ichigo, Kusanagi for Sasuke, Kunai for Renji!
   if (fighterId === "akira" && rig.swordAngleDeg !== undefined) {
     const rad = (rig.swordAngleDeg * Math.PI) / 180;
     const tipX = rig.rHand[0] + Math.cos(rad) * 32;
     const tipY = rig.rHand[1] + Math.sin(rad) * 32;
     g.limb(rig.rHand[0], rig.rHand[1], tipX, tipY, 1.5, 13, 7);
+  } else if (fighterId === "ichigo" && rig.swordAngleDeg !== undefined) {
+    const rad = (rig.swordAngleDeg * Math.PI) / 180;
+    const bladeLen = formIndex === 0 ? 34 : 36;
+    const bladeThick = formIndex === 0 ? 2.8 : 1.7;
+    const tipX = rig.rHand[0] + Math.cos(rad) * bladeLen;
+    const tipY = rig.rHand[1] + Math.sin(rad) * bladeLen;
+    g.limb(
+      rig.rHand[0],
+      rig.rHand[1],
+      tipX,
+      tipY,
+      bladeThick,
+      formIndex === 0 ? 13 : 1,
+      formIndex === 0 ? 6 : 7,
+    );
+  } else if (fighterId === "sasuke" && rig.swordAngleDeg !== undefined) {
+    const rad = (rig.swordAngleDeg * Math.PI) / 180;
+    const tipX = rig.rHand[0] + Math.cos(rad) * 30;
+    const tipY = rig.rHand[1] + Math.sin(rad) * 30;
+    g.limb(rig.rHand[0], rig.rHand[1], tipX, tipY, 1.4, 13, 14);
   } else if (fighterId === "renji" && (pose === "medium" || pose === "special_1")) {
     g.limb(rig.rHand[0], rig.rHand[1], rig.rHand[0] + 11, rig.rHand[1] - 2, 1.3, 13, 6);
   }
@@ -1037,7 +1264,7 @@ export function compileFighterPoseGrid(
   // 8. Post-outline Additive Pixel Energy & Slash Arcs
   const ox = SPRITE_ORIGIN_X;
   const oy = SPRITE_ORIGIN_Y;
-  if (fighterId === "akira" && rig.slashArc) {
+  if ((fighterId === "akira" || fighterId === "ichigo" || fighterId === "sasuke") && rig.slashArc) {
     if (rig.slashArc === "mid") {
       g.arc(ox + 18, oy - 30, 26, 14, -0.9, 0.9, 2.2, 14, 15);
     } else if (rig.slashArc === "heavy" || rig.slashArc === "super") {
@@ -1049,6 +1276,17 @@ export function compileFighterPoseGrid(
     // Swirling Rasengan sphere in Naruto's palm!
     g.disc(rig.rHand[0] + 6, rig.rHand[1] - 1, 6.2, 14);
     g.disc(rig.rHand[0] + 6, rig.rHand[1] - 1, 3.6, 15);
+  } else if (
+    fighterId === "gojo" &&
+    (pose === "special_1" || pose === "special_2" || pose === "super_pose")
+  ) {
+    // Limitless Blue / Red / Hollow Purple cursed orb at fingertips!
+    g.disc(rig.rHand[0] + 7, rig.rHand[1] - 1, pose === "super_pose" ? 8.0 : 5.8, 14);
+    g.disc(rig.rHand[0] + 7, rig.rHand[1] - 1, pose === "super_pose" ? 4.4 : 3.0, 15);
+  } else if (fighterId === "luffy" && (pose === "special_2" || pose === "super_pose")) {
+    // Red Hawk / King Kong Gun fiery Haki shock ring!
+    g.disc(rig.rHand[0] + 8, rig.rHand[1] - 6, 7.0, 14);
+    g.disc(rig.rHand[0] + 8, rig.rHand[1] - 6, 3.8, 15);
   } else if (rig.kiCharge === "beam") {
     g.disc(rig.rHand[0] + 5, rig.rHand[1], 6.5, 14);
     g.disc(rig.rHand[0] + 5, rig.rHand[1], 3.5, 15);
