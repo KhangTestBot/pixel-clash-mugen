@@ -199,20 +199,30 @@ export function renderBattleScene(
     ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
     ctx.fillRect(sx - shadowHalfW, groundY, shadowHalfW * 2, 3);
 
-    // Rising Pixel Aura Flames during Transformations (SSJ / MUI / Sage / Kurama), Install Buff, or Ki Charge!
+    // Rising Pixel Aura Flames during Transformations (SSJ/MUI, Sage/KCM, G4/G5, Bankai/Hollow, MS/Rinnegan, Six Eyes), Install Buff, or Ki Charge!
     if (f.formIndex > 0 || f.installFramesRemaining > 0 || f.status === "ki_charge") {
       const auraColor =
         activeForm?.auraColor ?? (f.installFramesRemaining > 0 ? "#fde047" : pal.aura);
-      const count = f.formIndex >= 2 ? 8 : 5;
+      const count = f.formIndex >= 2 || (f.fighterId === "gojo" && f.formIndex >= 1) ? 8 : 5;
       ctx.fillStyle = auraColor;
       for (let k = 0; k < count; k++) {
         const ox = ((k * 11 + state.frame * 3) % 30) - 15;
         const oy = (state.frame * 4 + k * 13) % 58;
         ctx.fillRect(sx + ox, sy - oy - 4, f.formIndex >= 2 ? 2 : 3, 6);
       }
-      if (f.formIndex >= 2 && state.frame % 4 < 2) {
-        // Electric / Divine Ultra Instinct & Kurama sparks!
-        ctx.fillStyle = "#ffffff";
+      if (f.fighterId === "gojo" && f.formIndex >= 1) {
+        // Crystalline Limitless Infinity Distortion Ring around Gojo!
+        const r = 18 + (state.frame % 6);
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx - r, sy - 30 - r, r * 2, r * 2);
+      }
+      if (
+        (f.formIndex >= 2 || (f.fighterId === "gojo" && f.formIndex >= 1)) &&
+        state.frame % 4 < 2
+      ) {
+        // Electric / Divine sparks (MUI, KCM, Gear 5 lightning, Hollow, Rinnegan, Six Eyes)!
+        ctx.fillStyle = f.fighterId === "luffy" ? "#c084fc" : "#ffffff";
         ctx.fillRect(sx - 12 + ((state.frame * 7) % 24), sy - 22 - ((state.frame * 5) % 28), 2, 2);
       }
     }
@@ -308,6 +318,106 @@ export function renderBattleScene(
         ctx.fillStyle = "rgba(241, 245, 249, 0.72)";
         ctx.fillRect(cx - p.facing * 16, cy, 8, 6);
       }
+    } else if (p.visualId === "gomu_fist") {
+      // Luffy Stretched Rubber Arm + Spinning Haki / Sun God Fist!
+      const ownerF = state.fighters[p.owner];
+      const originX = worldToScreenX(ownerF.x + p.facing * 12000);
+      const startX = Math.min(originX, cx);
+      const spanW = Math.max(10, Math.abs(cx - originX));
+      ctx.fillStyle = ownerF.formIndex === 2 ? "#f8fafc" : "#f3c6a5";
+      ctx.fillRect(startX, cy - 3, spanW, 6);
+      ctx.fillStyle =
+        ownerF.formIndex === 1 ? "#18181b" : ownerF.formIndex === 2 ? "#c084fc" : "#dc2626";
+      ctx.fillRect(cx - 10, cy - 9, 20, 18);
+      ctx.fillStyle = ownerF.formIndex === 2 ? "#ffffff" : "#f59e0b";
+      ctx.fillRect(cx - 5, cy - 5, 10, 10);
+    } else if (p.visualId === "getsuga_wave") {
+      // Ichigo Tall Crescent Getsuga Tensho (Cyan Shikai -> Black/Crimson Bankai & Hollow!)
+      const ownerF = state.fighters[p.owner];
+      const outerCol = ownerF.formIndex >= 1 ? "#dc2626" : "#0284c7";
+      const coreCol = ownerF.formIndex >= 1 ? "#09090b" : "#e0f2fe";
+      ctx.fillStyle = outerCol;
+      ctx.fillRect(cx - 7, y1, 14, h);
+      ctx.fillRect(cx + p.facing * 5, y1 + 4, 5, h - 8);
+      ctx.fillStyle = coreCol;
+      ctx.fillRect(cx - 3, y1 + 3, 6, h - 6);
+      ctx.fillStyle = ownerF.formIndex >= 1 ? "#ef4444" : "#ffffff";
+      ctx.fillRect(cx + p.facing * 4, y1 + 6, 3, h - 12);
+    } else if (p.visualId === "hollow_cero") {
+      // Vasto Lorde Gran Rey Cero Crimson-Black Laser Beam!
+      const ownerF = state.fighters[p.owner];
+      const originX = worldToScreenX(ownerF.x + p.facing * 18000);
+      const startX = Math.min(originX, cx);
+      const spanW = Math.max(20, Math.abs(cx - originX));
+      ctx.fillStyle = "#991b1b";
+      ctx.fillRect(startX, cy - 11, spanW, 22);
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(startX, cy - 7, spanW, 14);
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(startX, cy - 3, spanW, 6);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx - 8, cy - 8, 16, 16);
+    } else if (p.visualId === "amaterasu_flame") {
+      // Sasuke Fireball (Base) -> Black Amaterasu Flames (Mangekyo / Rinnegan)!
+      const ownerF = state.fighters[p.owner];
+      const flicker = (state.frame % 4) - 2;
+      if (ownerF.formIndex >= 1) {
+        ctx.fillStyle = "#9333ea";
+        ctx.fillRect(cx - 12, cy - 11 + flicker, 24, 22);
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(cx - 9, cy - 8, 18, 16);
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(cx - p.facing * 14, cy - 4, 10, 8);
+      } else {
+        ctx.fillStyle = "#dc2626";
+        ctx.fillRect(cx - 12, cy - 10 + flicker, 24, 20);
+        ctx.fillStyle = "#f97316";
+        ctx.fillRect(cx - 9, cy - 7, 18, 14);
+        ctx.fillStyle = "#fde047";
+        ctx.fillRect(cx - 5, cy - 4, 10, 8);
+      }
+    } else if (p.visualId === "susanoo_arrow") {
+      // Sasuke Susanoo Kagutsuchi Lightning Arrow!
+      ctx.fillStyle = "#9333ea";
+      ctx.fillRect(x1 - 12, cy - 4, w + 24, 8);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(x1 - 6, cy - 2, w + 14, 4);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx + p.facing * 10, cy - 6, 8, 12);
+    } else if (p.visualId === "gojo_blue") {
+      // Gojo Cursed Technique Lapse: Blue Gravitational Vortex Orb!
+      const r = 11 + (state.frame % 4);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - r, cy - r, r * 2, r * 2);
+      ctx.fillStyle = "#1d4ed8";
+      ctx.fillRect(cx - 9, cy - 9, 18, 18);
+      ctx.fillStyle = "#60a5fa";
+      ctx.fillRect(cx - 6, cy - 6, 12, 12);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx - 3, cy - 3, 6, 6);
+    } else if (p.visualId === "gojo_red") {
+      // Gojo Cursed Technique Reversal: Red Crimson Repulsion Blast!
+      ctx.fillStyle = "#991b1b";
+      ctx.fillRect(cx - p.facing * 16, cy - 8, 26, 16);
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(cx - 10, cy - 10, 20, 20);
+      ctx.fillStyle = "#fecaca";
+      ctx.fillRect(cx - 6, cy - 6, 12, 12);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx - 3, cy - 3, 6, 6);
+    } else if (p.visualId === "hollow_purple") {
+      // Gojo Hollow Technique: Purple Annihilation Sphere!
+      const pulse = (state.frame % 6) - 3;
+      const r = 17 + Math.abs(pulse);
+      ctx.fillStyle = "#6b21a8";
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      ctx.fillStyle = "#c084fc";
+      ctx.fillRect(cx - 12, cy - 12, 24, 24);
+      ctx.fillStyle = "#f5d0fe";
+      ctx.fillRect(cx - 7, cy - 7, 14, 14);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx - 4, cy - 4, 8, 8);
     } else if (p.visualId === "slash_kunai") {
       ctx.fillStyle = "#090a10";
       ctx.fillRect(cx - 8, cy - 3, 16, 6);

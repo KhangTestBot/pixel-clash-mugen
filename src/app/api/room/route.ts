@@ -2,8 +2,11 @@ import { metric } from "@vercel/functions";
 import {
   applyClientRoomAction,
   createRoom,
+  getFilteredRoomEventsAfter,
   getRoomState,
+  isRedisConfigured,
   joinRoom,
+  listOpenRooms,
   quickMatchJoinOrCreate,
   type JoinOrCreateParams,
 } from "@/netcode/roomStore";
@@ -17,6 +20,24 @@ interface RoomPostBody extends Partial<JoinOrCreateParams> {
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
+
+  // Live Rooms Browser endpoint (`GET /api/room?list=1`)
+  if (url.searchParams.get("list") === "1" || url.searchParams.get("op") === "list") {
+    try {
+      const rooms = await listOpenRooms(24);
+      return Response.json(
+        {
+          rooms,
+          backendMode: isRedisConfigured() ? "upstash-redis" : "local-memory",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (err) {
+      console.error("[api/room GET list] failed:", err);
+      return Response.json({ error: "Failed to list open rooms." }, { status: 500 });
+    }
+  }
+
   const code = url.searchParams.get("roomCode") ?? "";
   if (!code) {
     return Response.json({ error: "Missing roomCode query parameter." }, { status: 400 });
@@ -27,7 +48,17 @@ export async function GET(request: Request): Promise<Response> {
     if (!room) {
       return Response.json({ error: "Room not found." }, { status: 404 });
     }
-    return Response.json({ room });
+
+    // Optional Tier-3 HTTP Polling event tail (`afterSeq` & `clientId`)
+    const afterSeqParam = url.searchParams.get("afterSeq");
+    if (afterSeqParam !== null) {
+      const afterSeq = Number(afterSeqParam) || 0;
+      const clientId = (url.searchParams.get("clientId") ?? "").trim();
+      const events = await getFilteredRoomEventsAfter(code, afterSeq, clientId);
+      return Response.json({ room, events }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    return Response.json({ room }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("[api/room GET] failed:", err);
     return Response.json({ error: "Failed to load room." }, { status: 500 });
@@ -51,6 +82,7 @@ export async function POST(request: Request): Promise<Response> {
       fighterId: body.fighterId,
       paletteIndex: body.paletteIndex,
       stageId: body.stageId,
+      isPublic: body.isPublic,
       roomCode: body.roomCode,
       preferSpectator: body.preferSpectator,
     };

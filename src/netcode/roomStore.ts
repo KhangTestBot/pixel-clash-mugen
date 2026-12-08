@@ -7,12 +7,15 @@ import {
   type PlatformBadge,
   type RoomEnvelope,
   type RoomEventPayload,
+  type RoomListingItem,
   type RoomParticipant,
   type RoomState,
 } from "./protocol";
 
 const ROOM_TTL_SECONDS = 900; // 15 minutes active room TTL
 const EVENT_RING_LIMIT = 180;
+const STAGING_STALE_MS = 45_000;
+const FIGHTING_STALE_MS = 90_000;
 
 type RoomListener = (envelope: RoomEnvelope) => void;
 
@@ -75,6 +78,7 @@ function roomEventsKey(code: string): string {
 }
 
 const QUICKMATCH_KEY = "pc:quickmatch:waiting";
+const ACTIVE_ROOMS_KEY = "pc:rooms:active";
 
 export async function getRoomState(rawCode: string): Promise<RoomState | null> {
   const code = normalizeRoomCode(rawCode);
@@ -87,19 +91,37 @@ export async function getRoomState(rawCode: string): Promise<RoomState | null> {
   }
 
   const hub = getLocalHub();
-  return hub.rooms.get(code) ?? null;
+  const found = hub.rooms.get(code);
+  return found ? structuredClone(found) : null;
 }
 
 async function saveRoomState(room: RoomState): Promise<void> {
   room.updatedAtMs = Date.now();
+  const isEmpty = room.participants.length === 0;
   const redis = getUpstashRedis();
+
   if (redis) {
     room.backendMode = "upstash-redis";
     await redis.set(roomKey(room.roomCode), room, { ex: ROOM_TTL_SECONDS });
+    if (isEmpty || room.isPublic === false) {
+      await redis.zrem(ACTIVE_ROOMS_KEY, room.roomCode);
+    } else {
+      await redis.zadd(ACTIVE_ROOMS_KEY, { score: room.updatedAtMs, member: room.roomCode });
+      await redis.expire(ACTIVE_ROOMS_KEY, ROOM_TTL_SECONDS);
+    }
     return;
   }
+
   room.backendMode = "local-memory";
-  getLocalHub().rooms.set(room.roomCode, structuredClone(room));
+  const hub = getLocalHub();
+  if (isEmpty) {
+    hub.rooms.delete(room.roomCode);
+    if (hub.waitingPublicRoomCode === room.roomCode) {
+      hub.waitingPublicRoomCode = null;
+    }
+  } else {
+    hub.rooms.set(room.roomCode, structuredClone(room));
+  }
 }
 
 export async function publishRoomEvent(
@@ -182,6 +204,22 @@ export async function getRoomEventsAfter(
   return arr.filter((e) => e.seq > afterSeq);
 }
 
+/**
+ * Filtered room event fetch for Tier-3 HTTP Polling fallback (matches WS & SSE filtering rules).
+ */
+export async function getFilteredRoomEventsAfter(
+  rawCode: string,
+  afterSeq: number,
+  clientId: string,
+): Promise<RoomEnvelope[]> {
+  const raw = await getRoomEventsAfter(rawCode, afterSeq);
+  return raw.filter((env) => {
+    if (env.senderId === clientId && env.payload.type !== "room_snapshot") return false;
+    if (env.targetId && env.targetId !== clientId) return false;
+    return true;
+  });
+}
+
 export function subscribeLocalRoomEvents(rawCode: string, listener: RoomListener): () => void {
   const code = normalizeRoomCode(rawCode);
   const hub = getLocalHub();
@@ -199,6 +237,85 @@ export function subscribeLocalRoomEvents(rawCode: string, listener: RoomListener
   };
 }
 
+function toRoomListing(room: RoomState, now: number): RoomListingItem | null {
+  if (room.isPublic === false) return null;
+  const staleLimit = room.status === "fighting" ? FIGHTING_STALE_MS : STAGING_STALE_MS;
+  const active = room.participants.filter((p) => now - p.lastSeenMs < staleLimit);
+  const players = active.filter((p) => p.role === "p1" || p.role === "p2");
+  if (players.length === 0) return null;
+
+  const host = players.find((p) => p.role === "p1") ?? players[0];
+  const spectators = active.filter((p) => p.role === "spectator");
+
+  return {
+    roomCode: room.roomCode,
+    hostName: host.displayName,
+    hostPlatform: host.platform,
+    hostFighterId: host.fighterId,
+    stageId: room.stageId,
+    status: room.status,
+    playerCount: players.length,
+    spectatorCount: spectators.length,
+    isPublic: true,
+    updatedAtMs: room.updatedAtMs,
+  };
+}
+
+/**
+ * List currently open / live public rooms for the Online Live Rooms Browser.
+ */
+export async function listOpenRooms(limit: number = 24): Promise<RoomListingItem[]> {
+  const now = Date.now();
+  const redis = getUpstashRedis();
+  const listings: RoomListingItem[] = [];
+
+  if (redis) {
+    const codes = await redis.zrange<string[]>(ACTIVE_ROOMS_KEY, 0, Math.max(limit * 2, 40), {
+      rev: true,
+    });
+    const staleCodes: string[] = [];
+    for (const code of codes) {
+      const room = await getRoomState(code);
+      if (!room) {
+        staleCodes.push(code);
+        continue;
+      }
+      const item = toRoomListing(room, now);
+      if (!item) {
+        if (now - room.updatedAtMs > STAGING_STALE_MS) staleCodes.push(code);
+        continue;
+      }
+      listings.push(item);
+      if (listings.length >= limit) break;
+    }
+    if (staleCodes.length > 0) {
+      await redis.zrem(ACTIVE_ROOMS_KEY, ...staleCodes);
+    }
+  } else {
+    const hub = getLocalHub();
+    for (const [code, room] of hub.rooms.entries()) {
+      const item = toRoomListing(room, now);
+      if (!item) {
+        if (now - room.updatedAtMs > FIGHTING_STALE_MS) {
+          hub.rooms.delete(code);
+        }
+        continue;
+      }
+      listings.push(item);
+    }
+  }
+
+  // Sort open joinable rooms (staging & 1/2 players) ahead of live 2/2 rooms, newest first
+  listings.sort((a, b) => {
+    const aJoinable = a.status === "staging" && a.playerCount < 2 ? 1 : 0;
+    const bJoinable = b.status === "staging" && b.playerCount < 2 ? 1 : 0;
+    if (aJoinable !== bJoinable) return bJoinable - aJoinable;
+    return b.updatedAtMs - a.updatedAtMs;
+  });
+
+  return listings.slice(0, limit);
+}
+
 function randomMatchSeed(): number {
   const arr = new Uint32Array(1);
   crypto.getRandomValues(arr);
@@ -213,6 +330,7 @@ export interface JoinOrCreateParams {
   paletteIndex?: number;
   stageId?: string;
   isPublicQueue?: boolean;
+  isPublic?: boolean;
   roomCode?: string;
   preferSpectator?: boolean;
 }
@@ -244,10 +362,11 @@ export async function createRoom(params: JoinOrCreateParams): Promise<{
   const room: RoomState = {
     roomCode: code,
     status: "staging",
-    stageId: params.stageId ?? "shibuya_rooftop",
+    stageId: params.stageId ?? "final_valley",
     seed: randomMatchSeed(),
     matchNumber: 1,
     isPublicQueue: Boolean(params.isPublicQueue),
+    isPublic: params.isPublic !== undefined ? Boolean(params.isPublic) : true,
     backendMode: isRedisConfigured() ? "upstash-redis" : "local-memory",
     createdAtMs: now,
     updatedAtMs: now,
@@ -272,7 +391,7 @@ export async function joinRoom(params: JoinOrCreateParams): Promise<{
   // Prune stale participants disconnected for > 45s while staging
   if (room.status === "staging") {
     room.participants = room.participants.filter(
-      (p) => p.clientId === params.clientId || now - p.lastSeenMs < 45_000,
+      (p) => p.clientId === params.clientId || now - p.lastSeenMs < STAGING_STALE_MS,
     );
   }
 
@@ -360,7 +479,7 @@ export async function quickMatchJoinOrCreate(params: JoinOrCreateParams): Promis
     }
   }
 
-  const created = await createRoom({ ...params, isPublicQueue: true });
+  const created = await createRoom({ ...params, isPublicQueue: true, isPublic: true });
   if (redis) {
     await redis.set(QUICKMATCH_KEY, created.room.roomCode, { ex: 60 });
   } else {
@@ -376,7 +495,7 @@ export async function applyClientRoomAction(
 ): Promise<RoomState | null> {
   const code = normalizeRoomCode(rawCode);
 
-  // Fast-path pass-through packets (SDP, ICE, Relay Input, Spectator Frame) don't mutate RoomState!
+  // Fast-path pass-through packets (SDP, ICE, Peer Ready, Relay Input, Spectator Frame) don't mutate RoomState!
   if (action.type === "webrtc_sdp") {
     await publishRoomEvent(
       code,
@@ -391,6 +510,15 @@ export async function applyClientRoomAction(
       code,
       clientId,
       { type: "webrtc_ice", candidate: action.candidate },
+      action.targetId,
+    );
+    return null;
+  }
+  if (action.type === "peer_ready") {
+    await publishRoomEvent(
+      code,
+      clientId,
+      { type: "peer_ready", seed: action.seed },
       action.targetId,
     );
     return null;
@@ -423,14 +551,23 @@ export async function applyClientRoomAction(
   }
 
   if (action.type === "leave_room") {
+    const wasFightingPlayer =
+      room.status === "fighting" && Boolean(participant && participant.role !== "spectator");
+
     room.participants = room.participants.filter((p) => p.clientId !== clientId);
-    if (room.status === "fighting" && participant && participant.role !== "spectator") {
+    if (wasFightingPlayer) {
       room.status = "staging";
       room.participants.forEach((p) => {
         p.ready = false;
       });
     }
     await saveRoomState(room);
+    if (wasFightingPlayer) {
+      await publishRoomEvent(code, clientId, {
+        type: "match_control",
+        action: "peer_disconnected",
+      });
+    }
     await publishRoomEvent(code, clientId, { type: "room_snapshot", room });
     return room;
   }

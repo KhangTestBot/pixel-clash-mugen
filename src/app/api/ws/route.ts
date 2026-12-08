@@ -48,6 +48,12 @@ export async function GET(request: Request): Promise<Response> {
         );
       }
 
+      // Replay any missed SDP/ICE/peer_ready events that arrived before WS finished opening
+      const initialMissed = await getRoomEventsAfter(roomCode, lastDeliveredSeq);
+      for (const env of initialMissed) {
+        sendEnvelope(env);
+      }
+
       // 0ms local warm-instance listener
       const unsubscribeLocal = subscribeLocalRoomEvents(roomCode, sendEnvelope);
 

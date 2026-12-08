@@ -159,9 +159,9 @@ export function computeCpuInputMask(
   const cadenceMod = difficulty === "easy" ? 18 : difficulty === "normal" ? 9 : 4;
   const canInitiateOffense = state.frame % cadenceMod === 0;
 
-  // Zoner spacing logic (Yuki prefers keeping distance; Renji rushes down)
-  const isZoner = botDef.id === "yuki";
-  const isRushdown = botDef.id === "renji";
+  // Zoner spacing logic (Yuki & Gojo prefer keeping distance; Renji/Ichigo/Luffy rush down)
+  const isZoner = botDef.id === "yuki" || botDef.id === "gojo";
+  const isRushdown = botDef.id === "renji" || botDef.id === "ichigo" || botDef.id === "luffy";
 
   if (dist > fp(135)) {
     if (canInitiateOffense) {

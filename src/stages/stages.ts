@@ -9,10 +9,10 @@ import {
 import type { CameraState } from "@/engine/types";
 
 export interface StageDef {
-  readonly id: "shibuya_rooftop" | "sakura_dojo" | "crater_wasteland";
+  readonly id: "shibuya_rooftop" | "sakura_dojo" | "crater_wasteland" | "final_valley";
   readonly name: string;
   readonly subtitle: string;
-  readonly bgmTheme: "shibuya" | "sakura" | "crater";
+  readonly bgmTheme: "shibuya" | "sakura" | "crater" | "final_valley";
   readonly skyColor: string;
   readonly floorColor: string;
   readonly accentColor: string;
@@ -46,12 +46,22 @@ export const STAGE_LIST: readonly StageDef[] = [
     floorColor: "#29221e",
     accentColor: "#22d3ee",
   },
+  {
+    id: "final_valley",
+    name: "FINAL VALLEY",
+    subtitle: "STATUES OF LEGENDS WATERFALL",
+    bgmTheme: "final_valley",
+    skyColor: "#0c1426",
+    floorColor: "#173454",
+    accentColor: "#38bdf8",
+  },
 ] as const;
 
 export const STAGE_REGISTRY: Readonly<Record<string, StageDef>> = {
   shibuya_rooftop: STAGE_LIST[0],
   sakura_dojo: STAGE_LIST[1],
   crater_wasteland: STAGE_LIST[2],
+  final_valley: STAGE_LIST[3],
 };
 
 interface PrebakedStageLayers {
@@ -175,6 +185,74 @@ function getPrebakedStageLayers(stageId: string): PrebakedStageLayers {
       for (let x = 16; x < midW; x += 48) {
         mctx.fillRect(x, midH - 5, 22, 2);
       }
+    } else if (stageId === "final_valley") {
+      // Stormy Twilight Anime Gorge Sky
+      const bands = ["#080d1a", "#0f172a", "#172554", "#1e3a5f", "#334155"];
+      bands.forEach((col, idx) => {
+        fctx.fillStyle = col;
+        fctx.fillRect(0, idx * 44, farW, 45);
+      });
+      // Dramatic storm clouds & break of moonlight
+      fctx.fillStyle = "#94a3b8";
+      fctx.fillRect(268, 20, 44, 4);
+      fctx.fillStyle = "#e2e8f0";
+      fctx.fillRect(280, 14, 20, 20);
+      fctx.fillStyle = "#0f172a";
+      fctx.fillRect(0, 76, 165, 144);
+      fctx.fillRect(415, 76, 165, 144);
+      // Distant gorge walls
+      fctx.fillStyle = "#1e293b";
+      for (let x = 0; x < 190; x += 14) {
+        fctx.fillRect(x, 68 + (x % 3) * 8, 12, farH);
+      }
+      for (let x = 390; x < farW; x += 14) {
+        fctx.fillRect(x, 68 + (x % 3) * 8, 12, farH);
+      }
+
+      // Mid layer: Central Roaring Waterfall Gorge + Twin Monumental Stone Statues!
+      // Deep canyon rock flanks
+      mctx.fillStyle = "#1e293b";
+      mctx.fillRect(0, 32, 250, 158);
+      mctx.fillRect(470, 32, 250, 158);
+      // Central Waterfall Base Column
+      mctx.fillStyle = "#0284c7";
+      mctx.fillRect(250, 22, 220, 168);
+      mctx.fillStyle = "#38bdf8";
+      for (let wx = 264; wx < 458; wx += 18) {
+        mctx.fillRect(wx, 24, 8, 166);
+      }
+      mctx.fillStyle = "#bae6fd";
+      for (let wx = 282; wx < 444; wx += 32) {
+        mctx.fillRect(wx, 24, 4, 166);
+      }
+
+      // Left Legendary Stone Statue (facing right across the waterfall)
+      mctx.fillStyle = "#334155";
+      mctx.fillRect(142, 42, 74, 148); // Body / Robe torso
+      mctx.fillRect(154, 14, 44, 30); // Head & hair crest
+      mctx.fillRect(198, 72, 46, 18); // Extended stone hand sign!
+      mctx.fillStyle = "#475569";
+      mctx.fillRect(150, 46, 52, 140);
+      mctx.fillRect(160, 18, 32, 22);
+      mctx.fillStyle = "#64748b";
+      mctx.fillRect(196, 74, 44, 6);
+      mctx.fillRect(162, 24, 24, 4); // Brow highlight
+
+      // Right Legendary Stone Statue (facing left across the waterfall)
+      mctx.fillStyle = "#334155";
+      mctx.fillRect(504, 42, 74, 148);
+      mctx.fillRect(522, 14, 44, 30);
+      mctx.fillRect(476, 72, 46, 18); // Opposing stone hand sign!
+      mctx.fillStyle = "#475569";
+      mctx.fillRect(518, 46, 52, 140);
+      mctx.fillRect(528, 18, 32, 22);
+      mctx.fillStyle = "#64748b";
+      mctx.fillRect(480, 74, 44, 6);
+      mctx.fillRect(534, 24, 24, 4);
+
+      // Waterfall Mist Base
+      mctx.fillStyle = "rgba(186, 230, 253, 0.55)";
+      mctx.fillRect(220, midH - 18, 280, 18);
     } else {
       // Shibuya Rooftop at Dusk (Default)
       const bands = ["#121024", "#1f1836", "#392249", "#692c4f", "#9e4747", "#d97736"];
@@ -274,6 +352,24 @@ export function renderParallaxStage(
   const midScrollY = Math.round(floorScreenY - layers.midBackdrop.height);
   ctx.drawImage(layers.midBackdrop, midScrollX, midScrollY);
 
+  // Final Valley animated waterfall foam streaks & mist billows
+  if (stage.id === "final_valley") {
+    const fallLeft = midScrollX + 258;
+    ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
+    for (let s = 0; s < 14; s++) {
+      const fx = fallLeft + ((s * 17) % 196);
+      const fy = midScrollY + 26 + ((frame * 3 + s * 23) % 150);
+      ctx.fillRect(fx, fy, 4, 14);
+    }
+    // Rising mist puffs at base of waterfall
+    ctx.fillStyle = "rgba(186, 230, 253, 0.38)";
+    for (let m = 0; m < 8; m++) {
+      const mx = fallLeft - 14 + m * 28 + Math.round(Math.sin((frame + m * 12) * 0.08) * 6);
+      const my = floorScreenY - 12 - ((frame + m * 7) % 10);
+      ctx.fillRect(mx, my, 24, 10);
+    }
+  }
+
   // Crater Wasteland floating levitating rocks
   if (stage.id === "crater_wasteland") {
     for (let r = 0; r < 6; r++) {
@@ -304,6 +400,16 @@ export function renderParallaxStage(
     ctx.fillRect(sx, floorScreenY + 3, 2, INTERNAL_HEIGHT - floorScreenY);
   }
 
+  // Final Valley shimmering water surface ripples across floor
+  if (stage.id === "final_valley") {
+    ctx.fillStyle = "rgba(125, 211, 252, 0.25)";
+    for (let w = 0; w < 10; w++) {
+      const rx = ((w * 61 + frame * 2) % (INTERNAL_WIDTH + 40)) - 20;
+      const ry = floorScreenY + 6 + (w % 4) * 8;
+      ctx.fillRect(rx, ry, 24, 2);
+    }
+  }
+
   // Stage Left & Right Corner Pillars
   for (const wallWx of [-STAGE_HALF_WIDTH, STAGE_HALF_WIDTH]) {
     const wx = worldToScreenX(wallWx);
@@ -313,13 +419,20 @@ export function renderParallaxStage(
     ctx.fillRect(wx - 2, floorScreenY - 118, 4, 118);
   }
 
-  // 5. Foreground Ambient Particles (Sakura Petals / Shibuya Beacons)
+  // 5. Foreground Ambient Particles (Sakura Petals / Final Valley Rain / Shibuya Beacons)
   if (stage.id === "sakura_dojo") {
     for (let p = 0; p < 22; p++) {
       const px = ((p * 67 + frame * (1 + (p % 2))) % (INTERNAL_WIDTH + 40)) - 20;
       const py = (p * 31 + Math.floor(frame * 0.9)) % (floorScreenY + 12);
       ctx.fillStyle = p % 2 === 0 ? "#f472b6" : "#fbcfe8";
       ctx.fillRect(px, py, 3, 2);
+    }
+  } else if (stage.id === "final_valley") {
+    ctx.fillStyle = "rgba(186, 230, 253, 0.42)";
+    for (let r = 0; r < 24; r++) {
+      const rx = (((r * 53 - frame * 2) % INTERNAL_WIDTH) + INTERNAL_WIDTH) % INTERNAL_WIDTH;
+      const ry = (r * 29 + frame * 5) % (floorScreenY + 6);
+      ctx.fillRect(rx, ry, 1, 7);
     }
   } else if (stage.id === "shibuya_rooftop" && Math.floor(frame / 24) % 2 === 0) {
     ctx.fillStyle = "#ef4444";
